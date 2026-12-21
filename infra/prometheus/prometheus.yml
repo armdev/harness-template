@@ -25,3 +25,5 @@ scrape_configs:
     static_configs: [{ targets: ["mcp:8000"] }]
   - job_name: agent
     static_configs: [{ targets: ["agent:8000"] }]
+  - job_name: accounts
+    static_configs: [{ targets: ["accounts:8000"] }]

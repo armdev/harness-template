@@ -544,7 +544,8 @@ pull request и `HEAD~1` для push.
 | `DATA_DIR` | `/var/tmp/air-harness` | постоянные данные (postgres, kafka, ollama) |
 | `GATEWAY_PORT` / `WEB_PORT` / `PROMETHEUS_PORT` / `OLLAMA_PORT` | 8080 / 8081 / 9090 / 11434 | порты на хосте |
 | `POSTGRES_DB`, `POSTGRES_PASSWORD` | `air_harness`, `postgres-dev` | база данных |
-| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD`, `AGENT_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev`, `agent-dev` | роли сервисов |
+| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD`, `AGENT_DB_PASSWORD`, `ACCOUNTS_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev`, `agent-dev`, `accounts-dev` | роли сервисов |
+| `AUTH_REQUIRED`, `ADMIN_USER`, `ADMIN_PASSWORD`, `TOKEN_TTL_HOURS` | `false`, `admin`, `admin-dev`, `8` | вход ([Учётные записи](10-accounts.md)); смените `ADMIN_PASSWORD` вне разработки |
 | `GRAPH_DB_PASSWORD`, `NEO4J_HEAP` | `graph-dev`, `512m` | хранилище графа Neo4j |
 | `CHAT_LLM_URL`, `CHAT_MODEL`, `CHAT_LLM_API_KEY` | `http://ollama:11434/v1`, `qwen3:8b`, `not-needed` | модель чата, её же использует перепланирование с ИИ (любой OpenAI-совместимый эндпоинт; пустой URL — ответы только списком источников и планы только по правилам) |
 | `AGENT_SCHEDULER` | `true` | `false`: агенты по расписанию (`agents/schedules.yaml`) запускаются только вручную |

@@ -20,7 +20,7 @@ from common.telemetry import create_app
 
 STATIC = Path(__file__).parent / "static"
 MAX_BODY = 64 * 1024                       # a post is far smaller; anything bigger is not a client of this portal
-FORWARDED_HEADERS = ("content-type",)          # the request id travels by itself (SignedClient)
+FORWARDED_HEADERS = ("content-type", "authorization")   # the request id travels by itself (SignedClient)
 gateway: dict[str, SignedClient] = {}
 
 

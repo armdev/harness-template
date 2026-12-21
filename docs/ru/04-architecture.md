@@ -103,6 +103,8 @@ flowchart LR
     chat -.->|"OpenAI-совместимый"| llm[("LLM<br/>Ollama или внешний")]
     gw -->|"подпись Ed25519"| planner["planner<br/>задачи · встречи · планы"]
     planner -.->|"перепланирование"| llm
+    gw -->|"подпись"| accounts["accounts<br/>пользователи · токены"]
+    accounts -->|"accounts_svc · схема accounts"| pg
     gw -->|"подпись · поток"| agent["agent<br/>роли · цикл шагов"]
     agent -.->|"OpenAI-совместимый"| llm
     agent -->|"JSON-RPC"| mcp["mcp<br/>каталог инструментов"]
@@ -116,7 +118,7 @@ flowchart LR
     search -->|"search_svc · схема search"| pg
     notify -->|"notify_svc · схема notify"| pg
     kg -->|"bolt · Author-WROTE-Post-TAGGED-Tag"| neo[(Neo4j)]
-    prom[Prometheus] -.->|"scrape /metrics"| web & gw & content & search & notify & kg & chat & planner & agent & mcp
+    prom[Prometheus] -.->|"scrape /metrics"| web & gw & content & search & notify & kg & chat & planner & agent & mcp & accounts
 ```
 
 | Сервис | Ответственность | Доступ | Данные | Доверяет |
@@ -129,6 +131,7 @@ flowchart LR
 | graph | граф знаний авторов, постов и тегов; связанные посты, окрестность тега, посты тега, обзор | внутренний `:8000` | Neo4j (`Author`, `Post`, `Tag`; схема в `db/graph`) | gateway, chat, mcp |
 | chat | отвечает на вопросы: search → graph → content → модель, со ссылками `[#id]`, потоком (SSE); без модели — только источники | внутренний `:8000` | — (вызывает модель по `CHAT_LLM_URL`) | gateway |
 | planner | сотрудники, задачи в стиле Jira, встречи; приоритет задач с причинами, план недели вокруг встреч, перепланирование моделью с проверкой правилами, граф работы ([подробно](08-planner.md)) | внутренний `:8000` | `planner.employees`, `tasks`, `meetings` (роль `planner_svc`) | gateway, mcp |
+| accounts | люди, которые могут войти: пароли (scrypt), токены, подписанные сервисным ключом ([подробно](10-accounts.md)) | внутренний `:8000` | `accounts.users` (роль `accounts_svc`) | gateway |
 | agent | запускает роль (`agents/roles/*.yaml`): модель шаг за шагом выбирает инструменты, затем отвечает; потоком; хранит разговоры; изменения данных ждут одобрения человека ([подробно](09-agents.md)) | внутренний `:8000` | `agent.conversations`, `runs` (роль `agent_svc`); файлы ролей | gateway |
 | mcp | инструменты для агентов (`agents/tools.yaml`) по JSON-RPC в формате MCP; каждый инструмент — один проверенный вызов, только на чтение, пока нет подтверждения | внутренний `:8000` | — (файл каталога) | agent |
 

@@ -1,6 +1,8 @@
 """The agent's memory: conversations and their runs in Postgres (schema `agent`).
 
-A conversation belongs to one role. Its finished runs, oldest first, are what the next run reads as history.
+A conversation belongs to one role, and to the person who started it when they were signed in (`owner`): only
+they and administrators see it. A conversation without an owner is open to everyone.
+Its finished runs, oldest first, are what the next run reads as history.
 A run that proposed a change waits in `awaiting_approval`; deciding it is one guarded UPDATE, so a change is
 applied at most once however many times the decision is sent.
 """
@@ -18,20 +20,24 @@ def new_id() -> str:
 
 def conversation(pool: ConnectionPool, conversation_id: str) -> dict | None:
     with pool.connection() as conn:
-        return conn.execute("SELECT id::text, role, title, origin, created_at, updated_at FROM agent.conversations "
-                            "WHERE id = %s", (conversation_id,)).fetchone()
+        return conn.execute("SELECT id::text, role, title, origin, owner, created_at, updated_at "
+                            "FROM agent.conversations WHERE id = %s", (conversation_id,)).fetchone()
 
 
-def conversations(pool: ConnectionPool, role: str | None, limit: int, scheduled: bool | None = None) -> list[dict]:
-    """Newest first. scheduled: True = only those a schedule started, False = only the others, None = all."""
+def conversations(pool: ConnectionPool, role: str | None, limit: int, scheduled: bool | None = None,
+                  viewer: str | None = None, see_all: bool = False) -> list[dict]:
+    """Newest first. scheduled: True = only those a schedule started, False = only the others, None = all.
+    Only what the viewer may see: conversations without an owner, their own, or everything with see_all."""
     with pool.connection() as conn:
         return conn.execute(
-            """SELECT c.id::text, c.role, c.title, c.origin, c.created_at, c.updated_at,
+            """SELECT c.id::text, c.role, c.title, c.origin, c.owner, c.created_at, c.updated_at,
                       (SELECT count(*) FROM agent.runs r WHERE r.conversation_id = c.id) AS runs
                  FROM agent.conversations c
                 WHERE (%s::text IS NULL OR c.role = %s)
                   AND (%s::boolean IS NULL OR COALESCE(c.origin LIKE 'schedule:%%', false) = %s)
-                ORDER BY c.updated_at DESC LIMIT %s""", (role, role, scheduled, scheduled, limit)).fetchall()
+                  AND (%s::boolean OR c.owner IS NULL OR c.owner = %s)
+                ORDER BY c.updated_at DESC LIMIT %s""",
+            (role, role, scheduled, scheduled, see_all, viewer, limit)).fetchall()
 
 
 def runs(pool: ConnectionPool, conversation_id: str) -> list[dict]:
@@ -50,14 +56,14 @@ def run(pool: ConnectionPool, run_id: str) -> dict | None:
 
 
 def save(pool: ConnectionPool, conversation_id: str, role: str, user_input: str, record: dict,
-         origin: str | None = None) -> str:
+         origin: str | None = None, owner: str | None = None) -> str:
     """Store a finished run (creating its conversation on the first one); returns the run id."""
     run_id = new_id()
     with pool.connection() as conn:
         conn.execute(
-            """INSERT INTO agent.conversations (id, role, title, origin) VALUES (%s, %s, %s, %s)
+            """INSERT INTO agent.conversations (id, role, title, origin, owner) VALUES (%s, %s, %s, %s, %s)
                ON CONFLICT (id) DO UPDATE SET updated_at = now()""",
-            (conversation_id, role, " ".join(user_input.split())[:80], origin))
+            (conversation_id, role, " ".join(user_input.split())[:80], origin, owner))
         conn.execute(
             """INSERT INTO agent.runs (id, conversation_id, role, input, answer, steps, source, model, seconds,
                                       status, pending) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",

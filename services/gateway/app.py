@@ -1,4 +1,9 @@
-"""gateway: the public HTTP API. Holds no data; every call goes to an internal service, signed as `gateway`."""
+"""gateway: the public HTTP API. Holds no data; every call goes to an internal service, signed as `gateway`.
+
+It is also where a person is recognised: a `Authorization: Bearer <token>` header is checked against the accounts
+service's public key (common.identity), and the user then travels, signed, with every forwarded call. Without
+AUTH_REQUIRED the API stays open and signing in only adds private conversations; with it, every /api call needs
+a valid token (auth.py)."""
 from __future__ import annotations
 
 import logging
@@ -9,16 +14,40 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import Body, HTTPException, Path, Query, Response
+from cryptography.hazmat.primitives import serialization
+from fastapi import Body, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
+import auth
+from common import identity
 from common.relay import relay
-from common.service_auth import SignedClient
+from common.service_auth import SignedClient, keys_dir
 from common.telemetry import create_app
 
 log = logging.getLogger(__name__)
 clients: dict[str, SignedClient] = {}
+AUTH_REQUIRED = os.environ.get("AUTH_REQUIRED", "false").lower() == "true"
+accounts_key: dict = {}
+
+
+async def authenticate(request: Request) -> None:
+    """Runs before every route: recognise the person (or refuse a bad token), and ask for a login where needed."""
+    token = auth.bearer(request.headers.get("authorization"))
+    user = None
+    if token is not None:
+        try:
+            if "key" not in accounts_key:
+                accounts_key["key"] = serialization.load_pem_public_key(
+                    (keys_dir() / "public" / "accounts.pem").read_bytes())
+            user = identity.read(accounts_key["key"], token)
+        except (identity.TokenError, OSError, ValueError):
+            raise HTTPException(status_code=401, detail="invalid or expired token; sign in again",
+                                headers={"WWW-Authenticate": "Bearer"}) from None
+    identity.current.set(user)
+    if auth.needs_login(request.url.path, user is not None, AUTH_REQUIRED):
+        raise HTTPException(status_code=401, detail="sign in first: POST /api/auth/login",
+                            headers={"WWW-Authenticate": "Bearer"})
 
 
 @asynccontextmanager
@@ -30,13 +59,14 @@ async def lifespan(_app):
     clients["chat"] = SignedClient(os.environ["CHAT_URL"])
     clients["planner"] = SignedClient(os.environ["PLANNER_URL"])
     clients["agent"] = SignedClient(os.environ["AGENT_URL"])
+    clients["accounts"] = SignedClient(os.environ["ACCOUNTS_URL"])
     yield
     for c in clients.values():
         c.close()
         await c.aclose()
 
 
-app = create_app("gateway", lifespan=lifespan, description=(
+app = create_app("gateway", lifespan=lifespan, dependencies=[Depends(authenticate)], description=(
     "Public API of air-harness. Every call is forwarded, signed as `gateway`, to the service that owns the data. "
     "The contract suite in `contract/` is the specification of this API."))
 
@@ -317,3 +347,33 @@ async def list_agent_schedules() -> Response:
                       "(`answer`, `steps`, `run_id`, `conversation_id`, `status`). A scheduled run is read-only.")
 async def run_agent_schedule(name: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$")) -> Response:
     return await relay(clients["agent"], "POST", f"/schedules/{name}/run", service="agent")
+
+
+# ------------------------------------------------------------------ accounts: signing in
+@app.post("/api/auth/login", summary="Sign in: user name and password for a token",
+          description="Send the token as `Authorization: Bearer <token>`. It is valid for a few hours and cannot "
+                      "be revoked earlier. 401 for a wrong name or password; 429 after repeated failures.")
+async def login(body: Annotated[dict, Body(examples=[{"username": "admin", "password": "admin-dev"}])]) -> Response:
+    return await forward("accounts", "POST", "/login", json=body)
+
+
+@app.get("/api/auth/me", summary="Who am I, and does this API require signing in?")
+async def whoami() -> dict:
+    user = identity.current.get()
+    return {"user": {"name": user.name, "role": user.role} if user else None, "auth_required": AUTH_REQUIRED}
+
+
+@app.post("/api/auth/password", summary="Change my password")
+async def change_password(body: Annotated[dict, Body(examples=[{"current": "...", "new": "..."}])]) -> Response:
+    return await forward("accounts", "POST", "/password", json=body)
+
+
+@app.get("/api/users", summary="The users (administrators only)")
+async def list_users() -> Response:
+    return await forward("accounts", "GET", "/users")
+
+
+@app.post("/api/users", status_code=201, summary="Add a user (administrators only)")
+async def create_user(body: Annotated[dict, Body(examples=[{"name": "anna", "password": "a long password",
+                                                            "role": "member"}])]) -> Response:
+    return await forward("accounts", "POST", "/users", json=body)

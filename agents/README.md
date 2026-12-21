@@ -142,8 +142,9 @@ schedules:
 
 ## Limits of this version
 
-- There are no user accounts yet, so conversations are not private: anyone who can reach the API can read them
-  and decide a pending change.
+- A conversation is private only when its owner was signed in. One started without signing in can be read, and
+  its pending change decided, by anyone who can reach the API. Set `AUTH_REQUIRED=true` to rule that out
+  (`docs/en/10-accounts.md`).
 - A run proposes at most one change, and the run ends there; ask again to continue.
 - The router picks one role per request; it does not chain roles.
 - Schedule times are UTC, and a result is stored, not sent anywhere (no e-mail or chat message).

@@ -89,6 +89,17 @@ def wait_indexed(api: httpx.Client, post_id: int, timeout: float = 60) -> bool:
     return False
 
 
+def sign_in(api: httpx.Client) -> None:
+    """When the API requires signing in (AUTH_REQUIRED=true), sign in as ADMIN_USER with ADMIN_PASSWORD."""
+    if not api.get("/api/auth/me").json().get("auth_required"):
+        return
+    r = api.post("/api/auth/login", json={"username": os.environ.get("ADMIN_USER", "admin"),
+                                          "password": os.environ.get("ADMIN_PASSWORD", "admin-dev")})
+    if r.status_code != 200:
+        raise SystemExit(f"the API requires signing in and ADMIN_USER / ADMIN_PASSWORD were refused ({r.status_code})")
+    api.headers["authorization"] = f"Bearer {r.json()['token']}"
+
+
 def working_days(start: date, n: int) -> list[date]:
     """The planner's calendar: n weekdays from start (Saturday and Sunday are skipped)."""
     days, d = [], start
@@ -118,6 +129,7 @@ def seed_planner(name: str, data: dict, today: date) -> int:
     """Everything in one call, one transaction: all of it is loaded, or nothing."""
     body, day0 = planner_import(data, today)
     with httpx.Client(base_url=GATEWAY_URL, timeout=120) as api:
+        sign_in(api)
         r = api.post("/api/planner/import", json=body)
     if r.status_code != 200:
         print(f"{name}: POST /api/planner/import failed: {r.status_code} {r.text[:2000]}", file=sys.stderr)
@@ -136,6 +148,7 @@ def main(argv: list[str]) -> int:
         print(f"{name}: invalid dataset\n  " + "\n  ".join(errors), file=sys.stderr)
         return 1
     with httpx.Client(base_url=GATEWAY_URL, timeout=15) as api:
+        sign_in(api)
         existing: dict[str, set[str]] = {}
         for author in sorted({p["author"] for p in posts}):
             existing[author] = titles_of(api, author)

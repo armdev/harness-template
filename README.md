@@ -100,12 +100,17 @@ approve or reject the exact change. A router picks the role when you don't (keyw
 `agents/schedules.yaml` runs roles in the background. Adding an agent is adding a file, with no rebuild or restart: see
 [`agents/README.md`](agents/README.md) and [Agents](docs/en/09-agents.md) ([по-русски](docs/ru/09-agents.md)).
 
+**Accounts.** People sign in (`POST /api/auth/login`, or **Sign in** in the portal; the first administrator is
+`admin` / `admin-dev`). A signed-in person's agent conversations are private to them and administrators. By default
+the API also works without signing in; set `AUTH_REQUIRED=true` and change `ADMIN_PASSWORD` before anyone else
+can reach it. Details: [Accounts](docs/en/10-accounts.md) ([по-русски](docs/ru/10-accounts.md)).
+
 ### Only the application, without the harness
 
 The RAG system runs on its own: no harness, console, make or python on the host, just Docker and curl.
 
 ```bash
-./app.sh                    # build + start web, gateway, content, search, notify, graph, chat, planner, agent, mcp (+ postgres, kafka, neo4j), smoke test, URLs
+./app.sh                    # build + start web, gateway, content, search, notify, graph, chat, planner, agent, mcp, accounts (+ postgres, kafka, neo4j), smoke test, URLs
 ./app.sh test               # the API specification (contract suite) against it
 ./app.sh status · logs search · down
 ./app.sh export ../rag-app  # a standalone copy of the application, with no harness files: cd ../rag-app && ./app.sh
@@ -199,7 +204,7 @@ harness/
   tests/                      tests of the harness itself (make harness-test)
   CHANGELOG.md  HARNESS.md    releases with first-run impact · design, versioning, steering loop
 docker-compose.yml            the reference system's architecture (checked by the topology sensor)
-services/  libs/common/       web (rag-web portal) · gateway · content · search · notify · graph (Neo4j) · chat (RAG) · planner · agent · mcp; signed calls, logging, metrics, model client
+services/  libs/common/       web (rag-web portal) · gateway · content · search · notify · graph (Neo4j) · chat (RAG) · planner · agent · mcp · accounts; signed calls, logging, metrics, model client
 db/migrations/  db/graph/     Flyway (PostgreSQL) · Cypher constraints (Neo4j, applied by graph-init)
 contract/  eval/  tools/      API specification · search-quality eval · test tooling image
 infra/prometheus/             scrape config and alert rules
