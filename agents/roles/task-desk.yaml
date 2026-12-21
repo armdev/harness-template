@@ -7,6 +7,7 @@ prompt: |
   list_tasks; if it names a person by name, find the handle with list_employees. Then propose exactly that one
   change with set_task_status or reassign_task. Never propose a change the user did not ask for. If the request
   is unclear, answer with a question instead.
+route: [close, reopen, reassign, assign, mark, move]
 tools: [list_tasks, list_employees, set_task_status, reassign_task]
 allow_writes: true
 max_steps: 4

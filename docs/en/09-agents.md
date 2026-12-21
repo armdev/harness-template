@@ -82,6 +82,26 @@ Two tools change data: `set_task_status` and `reassign_task`. A role may use the
 `mcp` enforces this too: it refuses a writing tool without the confirmation. The reason for the rule: the model
 reads posts and task texts that anyone can write, so it can be talked into things. It may propose; a person acts.
 
+## The router
+
+`POST /api/agents/run` takes a request without a role. The router (`services/agent/router.py`) picks the role,
+cheapest way first: the conversation's own role; then the role whose `route` keywords match most (no model call);
+then one short question to the model (`ask_model` in `agents/router.yaml`); then the `default` role. The run's
+first event is `route` with the role and how it was picked.
+
+## Scheduled agents
+
+`agents/schedules.yaml` lists roles that run on their own: `daily: "08:30"` (UTC, optionally weekdays only) or
+`every: 4h`. A background thread in the agent service checks every 30 s and runs what is due.
+
+- Each firing is claimed in the database first (`agent.schedules`, migration `V11__agent_schedules.sql`), so it
+  runs once across restarts; a daily run missed while the service was down is caught up within 12 hours.
+- The result is a stored conversation with `origin: schedule:<name>`, listed in the portal under Scheduled.
+- A scheduled run is read-only: it cannot propose changes, because nobody is there to approve them.
+- `AGENT_SCHEDULER=false` stops automatic runs; `POST /api/agents/schedules/{name}/run` runs one by hand.
+
+Two schedules ship: `morning-overload` (team-lead, weekdays 08:30 UTC) and `incident-watch` (every 4 h, off by default).
+
 ## API (gateway)
 
 | Method and path | What it does |
@@ -89,7 +109,10 @@ reads posts and task texts that anyone can write, so it can be talked into thing
 | `GET /api/agents` | the roles (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `problems` (role files that could not be used, with the reason), and the `model` |
 | `GET /api/agents/tools` | the tool catalogue: `name`, `description`, `inputSchema` (JSON schema of the arguments) |
 | `POST /api/agents/{role}/run` | body `{"input": "...", "stream": true, "conversation_id": "<optional>"}`. Streams server-sent events; with `"stream": false` returns one JSON object `{role, answer, steps, source, model, seconds, run_id, conversation_id, pending?}` |
-| `GET /api/agents/conversations?role=&limit=` | recent conversations, newest first, with the number of runs |
+| `POST /api/agents/run` | the same, but the router picks the role; first event `route` `{role, by, keywords?}` (also in the JSON answer) |
+| `GET /api/agents/schedules` | the schedules: `name`, `role`, `input`, `when`, `enabled`, `last_run_at`, `last_status`, `last_conversation_id`, `next_run_at`; `problems`; `running` |
+| `POST /api/agents/schedules/{name}/run` | run a schedule now; answers when finished with `{schedule, role, status, answer, steps, run_id, conversation_id}` |
+| `GET /api/agents/conversations?role=&scheduled=&limit=` | recent conversations, newest first, with the number of runs and `origin`; `scheduled=true` only those a schedule started |
 | `GET /api/agents/conversations/{id}` | a conversation with its runs, oldest first (`input`, `answer`, `steps`, `status`, `pending`, `decision`) |
 | `POST /api/agents/runs/{run_id}/decision` | `{"approve": true}` applies the proposed change once and returns its `result`; `false` rejects it. 409 when the run has nothing waiting |
 
@@ -122,15 +145,15 @@ Every step is a model call, so a run takes about `steps × one answer`. Keep `ma
 
 | Part | Files |
 |---|---|
-| roles and tools | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/README.md` |
-| executor | `services/agent/app.py` (API, streaming), `executor.py` (the step loop, pure), `roles.py` (role files), `store.py` (conversations and runs) |
+| roles and tools | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/router.yaml`, `agents/schedules.yaml`, `agents/README.md` |
+| executor | `services/agent/app.py` (API, streaming, scheduler thread), `executor.py` (the step loop, pure), `roles.py` (role files), `router.py` (picking a role), `schedules.py` (when a schedule is due), `store.py` (conversations, runs, schedule state) |
 | tools | `services/mcp/app.py` (JSON-RPC), `registry.py` (catalogue, argument checks, result shaping, pure) |
-| tests | `services/agent/tests`, `services/mcp/tests` (unit, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py` (API) |
+| tests | `services/agent/tests`, `services/mcp/tests` (unit, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py`, `contract/test_agents_router.py` (API) |
 | wiring | compose `agent` (trusts `gateway`) and `mcp` (trusts `agent`); `mcp` is a trusted caller of search, content, graph and planner; gateway routes `/api/agents*`; Prometheus jobs and alerts |
 | portal | `services/web/static/app.js`: `pageAgents` (roles, run with live steps, answer) |
 
 Not in this version: user accounts (so conversations are not private, and anyone who can reach the API can
-decide a pending change), a router that picks the role, background agents. Chat and the planner's re-plan still
-run on their own fixed pipelines.
+decide a pending change), chaining several roles for one request, and delivery of a scheduled result anywhere
+but the portal. Chat and the planner's re-plan still run on their own fixed pipelines.
 
 Back to the [documentation index](../README.md) · previous: [Planner](08-planner.md)

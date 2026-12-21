@@ -13,7 +13,7 @@ import yaml
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 FIELDS = {"name", "title", "description", "prompt", "tools", "max_steps", "max_tokens", "temperature", "examples",
-          "without_model", "allow_writes"}
+          "without_model", "allow_writes", "route"}
 
 
 class RoleError(ValueError):
@@ -33,11 +33,13 @@ class Role:
     examples: tuple[str, ...] = ()
     without_model: tuple[dict, ...] = field(default_factory=tuple)
     allow_writes: bool = False             # may propose calls of tools that change data (a person approves each)
+    route: tuple[str, ...] = ()            # words or phrases that send a request to this role (the router)
 
     def card(self) -> dict:
         """What a client shows before a run."""
         return {"name": self.name, "title": self.title, "description": self.description, "tools": list(self.tools),
-                "max_steps": self.max_steps, "examples": list(self.examples), "allow_writes": self.allow_writes}
+                "max_steps": self.max_steps, "examples": list(self.examples), "allow_writes": self.allow_writes,
+                "route": list(self.route)}
 
 
 def parse(path: Path) -> Role:
@@ -68,9 +70,13 @@ def parse(path: Path) -> Role:
         raise RoleError(f"{path.name}: without_model is a list of {{tool, arguments}} using the role's own tools")
     if not isinstance(raw.get("allow_writes", False), bool):
         raise RoleError(f"{path.name}: allow_writes is true or false")
+    route = raw.get("route", [])
+    if not isinstance(route, list) or not all(isinstance(k, str) and 2 <= len(k.strip()) <= 40 for k in route):
+        raise RoleError(f"{path.name}: route is a list of words or phrases (2-40 characters each)")
     return Role(name, raw["title"].strip(), " ".join(raw["description"].split()), raw["prompt"].strip(),
                 tuple(tools), steps, tokens, float(raw.get("temperature", 0.2)),
-                tuple(str(e) for e in raw.get("examples", [])), tuple(plan), raw.get("allow_writes", False))
+                tuple(str(e) for e in raw.get("examples", [])), tuple(plan), raw.get("allow_writes", False),
+                tuple(k.strip() for k in route))
 
 
 def load(directory: Path) -> tuple[dict[str, Role], list[str]]:

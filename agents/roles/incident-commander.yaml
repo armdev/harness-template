@@ -6,6 +6,7 @@ prompt: |
   critical ones if the user asks), then search the knowledge posts for material that helps with each: similar
   causes, known fixes, checklists. For every incident give the task key, its owner, and one or two concrete next
   steps, citing helpful posts as [#id]. If no post helps, say what should be checked first from the task itself.
+route: [incident, incidents, outage, blocker, blockers, production]
 tools: [list_tasks, search_posts, get_post, get_plan]
 max_steps: 6
 examples:

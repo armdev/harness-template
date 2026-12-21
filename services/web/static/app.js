@@ -809,15 +809,19 @@ async function pageAgents(arg, q) {
       ${list.problems.map(p => `<p class="error">${esc(p)}</p>`).join("")}</div>`;
     return;
   }
-  const role = roles.find(r => r.name === arg) || roles[0];
+  const auto = arg === "auto" || !arg;
+  const AUTO = { name: "auto", title: "Auto", description: "The router picks the role for your request.", tools: [], max_steps: 0,
+    examples: ["Who is overloaded this week?", "Stand-up for anna.petrosyan", "Close PAY-105"], missing_tools: [], unallowed_writes: [], allow_writes: false };
+  const role = auto ? AUTO : roles.find(r => r.name === arg) || roles[0];
   const tool = name => catalogue.tools.find(t => t.name === name);
   const m = list.model;
-  let cid = q.get("c");
-  if (!cid) { try { cid = sessionStorage.getItem(agentKey(role.name)); } catch { /* storage unavailable */ } }
+  let cid = auto ? null : q.get("c");
+  if (!cid && !auto) { try { cid = sessionStorage.getItem(agentKey(role.name)); } catch { /* storage unavailable */ } }
   const remember = id => { cid = id; try { id ? sessionStorage.setItem(agentKey(role.name), id) : sessionStorage.removeItem(agentKey(role.name)); } catch { /* storage unavailable */ } };
-  const [conv, recent] = await Promise.all([
+  const [conv, recent, sched] = await Promise.all([
     cid ? get(`/agents/conversations/${encodeURIComponent(cid)}`).catch(() => null) : null,
-    get("/agents/conversations", { role: role.name, limit: 8 }).catch(() => ({ conversations: [] }))]);
+    get("/agents/conversations", { ...(auto ? {} : { role: role.name }), scheduled: false, limit: 8 }).catch(() => ({ conversations: [] })),
+    get("/agents/schedules").catch(() => ({ schedules: [], problems: [] }))]);
   if (cid && (!conv || conv.role !== role.name)) remember(null);
   const runs = conv && conv.role === role.name ? conv.runs : [];
 
@@ -825,12 +829,20 @@ async function pageAgents(arg, q) {
       It works in steps (the model picks a tool, reads the result, decides again) and then answers. It remembers the conversation, and it can only propose changes: you approve them.
       ${m.configured ? `<span class="chip ok">${esc(m.name)}</span>` : `<span class="chip score">no model: tool results only</span>`}</p>
     ${list.problems.map(p => `<p class="error">role file skipped: ${esc(p)}</p>`).join("")}
-    <div class="grid g-agents"><div class="roles">${roles.map(r => `<a class="card role${r.name === role.name ? " on" : ""}" href="#/agents/${encodeURIComponent(r.name)}">
+    <div class="grid g-agents"><div class="roles"><a class="card role${auto ? " on" : ""}" href="#/agents/auto"><h2>Auto</h2><p class="m">${esc(AUTO.description)}</p></a>
+      ${roles.map(r => `<a class="card role${r.name === role.name ? " on" : ""}" href="#/agents/${encodeURIComponent(r.name)}">
         <h2>${esc(r.title)}${r.allow_writes ? ` <span class="chip warnchip" title="may propose changes; you approve each one">proposes changes</span>` : ""}</h2><p class="m">${esc(r.description)}</p></a>`).join("")}
         <p class="hint">Add a role: one YAML file in <code>agents/roles/</code>. No restart needed.</p>
         ${recent.conversations.length ? `<div class="card"><h2>Recent conversations</h2><ul class="list convs">${recent.conversations.map(c =>
-          `<li><a href="#/agents/${encodeURIComponent(role.name)}?c=${encodeURIComponent(c.id)}">${esc(c.title)}</a><div class="m">${c.runs} turn(s) · ${when(c.updated_at)}</div></li>`).join("")}</ul></div>` : ""}</div>
-      <div><div class="card"><div class="row"><h2 class="grow">${esc(role.title)} <span class="hint">${esc(role.name)} · up to ${role.max_steps} steps</span></h2>
+          `<li><a href="#/agents/${encodeURIComponent(c.role)}?c=${encodeURIComponent(c.id)}">${esc(c.title)}</a><div class="m">${auto ? esc(c.role) + " · " : ""}${c.runs} turn(s) · ${when(c.updated_at)}</div></li>`).join("")}</ul></div>` : ""}
+        ${sched.schedules.length || sched.problems.length ? `<div class="card"><h2>Scheduled</h2>${sched.problems.map(p => `<p class="error">${esc(p)}</p>`).join("")}
+          <ul class="list convs">${sched.schedules.map(x => `<li><b>${esc(x.name)}</b> <span class="chip ${x.enabled ? "ok" : "score"}">${x.enabled ? "on" : "off"}</span>
+            <div class="m">${esc(x.role)} · ${esc(x.when)}</div>
+            <div class="m">${x.last_run_at ? `last: ${x.last_conversation_id ? `<a href="#/agents/${encodeURIComponent(x.role)}?c=${encodeURIComponent(x.last_conversation_id)}">${when(x.last_run_at)}</a>` : when(x.last_run_at)} (${esc(x.last_status)})` : "never ran"}${
+              x.next_run_at ? ` · next: ${when(x.next_run_at)}` : ""}</div>
+            <button class="small-btn" data-fire="${esc(x.name)}"${x.role_exists ? "" : " disabled"}>Run now</button></li>`).join("")}</ul>
+          <p class="hint">Edit <code>agents/schedules.yaml</code>. Scheduled runs are read-only.</p></div>` : ""}</div>
+      <div><div class="card"><div class="row"><h2 class="grow">${esc(role.title)} <span class="hint">${auto ? "the router picks by keywords, then asks the model, then falls back to the default role" : `${esc(role.name)} · up to ${role.max_steps} steps`}</span></h2>
             ${runs.length ? `<button type="button" id="anew">New conversation</button>` : ""}</div>
           <p>${role.tools.map(t => `<span class="chip tool${(tool(t) || {}).writes ? " writes" : ""}" title="${esc((tool(t) || {}).description || "not in the catalogue")}">${esc(t)}</span>`).join("")}</p>
           ${role.missing_tools.length ? `<p class="error">unknown tools: ${role.missing_tools.map(esc).join(", ")}</p>` : ""}
@@ -852,6 +864,15 @@ async function pageAgents(arg, q) {
       route();
     };
   });
+  view.querySelectorAll("[data-fire]").forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "Running…";
+      try {
+        const done = await api(`/agents/schedules/${encodeURIComponent(b.dataset.fire)}/run`, { method: "POST" });
+        if (done.conversation_id) go(`#/agents/${encodeURIComponent(done.role)}?c=${encodeURIComponent(done.conversation_id)}`); else route();
+      } catch (e) { alert(e.message); route(); }
+    };
+  });
   const last = document.getElementById("athread").lastElementChild;
   if (last && q.get("c") === null && runs.length) last.scrollIntoView({ block: "nearest" });
 
@@ -859,9 +880,11 @@ async function pageAgents(arg, q) {
     ev.preventDefault();
     const text = form.input.value.trim();
     if (!text || activeStream) return;
-    const state = { steps: [], answer: null, done: null, error: null, thinking: true };
+    const state = { steps: [], answer: null, done: null, error: null, thinking: true, route: null };
     const draw = () => {
-      out.innerHTML = `<div class="card turn live"><p class="ask">${esc(text)}</p><ol class="trace">${stepList(state.steps)}
+      out.innerHTML = `<div class="card turn live"><p class="ask">${esc(text)}</p>
+        ${state.route ? `<p class="hint">→ <b>${esc(state.route.role)}</b> (${state.route.by === "keywords" ? `keywords: ${state.route.keywords.map(esc).join(", ")}` : esc(state.route.by)})</p>` : ""}
+        <ol class="trace">${stepList(state.steps)}
           ${state.thinking ? `<li class="run"><span class="typing"><i></i><i></i><i></i></span> <span class="m">${state.steps.length ? "reading the result…" : "thinking…"}</span></li>` : ""}</ol>
         ${state.answer === null ? "" : `<div class="bubble-text">${renderAnswer(state.answer, cited(state.steps))}</div>`}
         ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}</div>`;
@@ -870,7 +893,7 @@ async function pageAgents(arg, q) {
     activeStream = controller; run.disabled = true; stop.hidden = false; form.input.value = ""; draw();
     stop.onclick = () => controller.abort();
     try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: { "content-type": "application/json" },
+      const r = await fetch(auto ? "/api/agents/run" : `/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ input: text, ...(cid ? { conversation_id: cid } : {}) }), signal: controller.signal });
       if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(typeof b.detail === "string" ? b.detail : r.statusText); }
       const reader = r.body.getReader(), dec = new TextDecoder();
@@ -879,7 +902,8 @@ async function pageAgents(arg, q) {
         const { value, done } = await reader.read();
         if (done) break;
         buf = parseEvents(buf + dec.decode(value, { stream: true }), (name, data) => {
-          if (name === "step") state.thinking = true;
+          if (name === "route") state.route = data;
+          else if (name === "step") state.thinking = true;
           else if (name === "tool") { state.steps.push({ tool: data.name, arguments: data.arguments }); state.thinking = false; }
           else if (name === "result") { Object.assign(state.steps[state.steps.length - 1], { ok: data.ok, result: data.text }); state.thinking = true; }
           else if (name === "approval") state.thinking = false;
@@ -893,9 +917,11 @@ async function pageAgents(arg, q) {
     finally {
       state.thinking = false;
       if (activeStream === controller) activeStream = null;
-      if (state.done) remember(state.done.conversation_id);
+      if (state.done && auto) { try { sessionStorage.setItem(agentKey(state.done.role), state.done.conversation_id); } catch { /* storage unavailable */ } }
+      else if (state.done) remember(state.done.conversation_id);
       if (out.isConnected) {
-        if (state.done) { location.hash === here ? route() : go(here); }        // the stored conversation, with the new turn
+        const to = auto && state.done ? `#/agents/${encodeURIComponent(state.done.role)}` : here;
+        if (state.done) { location.hash === to ? route() : go(to); }           // the stored conversation, with the new turn
         else { run.disabled = false; stop.hidden = true; draw(); }
       }
     }

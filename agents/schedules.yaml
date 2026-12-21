@@ -1,0 +1,19 @@
+# Scheduled agents: a role, a request, and when to run it (times are UTC). The agent service re-reads this file
+# when it changes. Results are stored as conversations and listed in the portal under Agents > Scheduled.
+# A scheduled run is read-only: it cannot propose changes, because nobody is there to approve them.
+#
+#   every: 4h          an interval: <number>m, h or d, at least 5m
+#   daily: "08:30"     once a day at or after this time; `weekdays: true` = Monday to Friday only
+#   enabled: false     keep it listed (and runnable by hand) but never run it on its own
+schedules:
+  - name: morning-overload
+    role: team-lead
+    input: Who is overloaded this week, which urgent or overdue tasks are at risk, and what should we move?
+    daily: "08:30"
+    weekdays: true
+
+  - name: incident-watch
+    role: incident-commander
+    input: What are the open blockers right now and what do the knowledge posts say that helps?
+    every: 4h
+    enabled: false

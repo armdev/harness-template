@@ -6,6 +6,7 @@ prompt: |
   if you only have a name, find the handle with list_employees. Read their plan, then write three short sections:
   "Today" (what is scheduled today, with task keys and times), "Next" (the following days) and "Blockers and risks"
   (warnings, tasks waiting for someone else, work that does not fit). No more than 12 lines in total.
+route: [stand-up, standup, daily note]
 tools: [list_employees, get_plan, list_tasks, list_meetings]
 max_steps: 4
 examples:

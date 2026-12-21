@@ -84,6 +84,27 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 `mcp` тоже это проверяет: без подтверждения он отказывает пишущему инструменту. Причина правила: модель читает
 посты и тексты задач, которые может написать кто угодно, и её можно уговорить. Она предлагает, а действует человек.
 
+## Маршрутизатор
+
+`POST /api/agents/run` принимает запрос без роли. Маршрутизатор (`services/agent/router.py`) выбирает роль, начиная
+с самого дешёвого способа: роль самого разговора; затем роль, у которой больше всего совпало ключевых слов `route`
+(без вызова модели); затем один короткий вопрос модели (`ask_model` в `agents/router.yaml`); затем роль `default`.
+Первое событие запуска — `route`: роль и то, как она была выбрана.
+
+## Агенты по расписанию
+
+`agents/schedules.yaml` перечисляет роли, которые запускаются сами: `daily: "08:30"` (UTC, при желании только по
+будням) или `every: 4h`. Фоновый поток в сервисе agent проверяет расписания каждые 30 с и запускает то, чему пришло время.
+
+- Каждое срабатывание сначала закрепляется в базе (`agent.schedules`, миграция `V11__agent_schedules.sql`), поэтому
+  оно выполняется один раз даже при перезапусках; ежедневный запуск, пропущенный, пока сервис не работал,
+  навёрстывается в течение 12 часов.
+- Результат — сохранённый разговор с `origin: schedule:<name>`; портал показывает его в разделе Scheduled.
+- Запуск по расписанию только читает: он не может предлагать изменения, потому что одобрить их некому.
+- `AGENT_SCHEDULER=false` отключает автоматические запуски; `POST /api/agents/schedules/{name}/run` запускает вручную.
+
+В поставке два расписания: `morning-overload` (team-lead, по будням в 08:30 UTC) и `incident-watch` (каждые 4 ч, по умолчанию выключено).
+
 ## API (gateway)
 
 | Метод и путь | Что делает |
@@ -91,7 +112,10 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 | `GET /api/agents` | роли (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `problems` (файлы ролей, которые не удалось использовать, с причиной) и `model` |
 | `GET /api/agents/tools` | каталог инструментов: `name`, `description`, `inputSchema` (JSON-схема аргументов) |
 | `POST /api/agents/{role}/run` | тело `{"input": "...", "stream": true, "conversation_id": "<необязательно>"}`. Отдаёт поток server-sent events; с `"stream": false` возвращает один JSON-объект `{role, answer, steps, source, model, seconds, run_id, conversation_id, pending?}` |
-| `GET /api/agents/conversations?role=&limit=` | последние разговоры, сначала новые, с числом запусков |
+| `POST /api/agents/run` | то же, но роль выбирает маршрутизатор; первое событие `route` `{role, by, keywords?}` (есть и в JSON-ответе) |
+| `GET /api/agents/schedules` | расписания: `name`, `role`, `input`, `when`, `enabled`, `last_run_at`, `last_status`, `last_conversation_id`, `next_run_at`; `problems`; `running` |
+| `POST /api/agents/schedules/{name}/run` | запустить расписание сейчас; отвечает по завершении: `{schedule, role, status, answer, steps, run_id, conversation_id}` |
+| `GET /api/agents/conversations?role=&scheduled=&limit=` | последние разговоры, сначала новые, с числом запусков и `origin`; `scheduled=true` — только запущенные расписанием |
 | `GET /api/agents/conversations/{id}` | разговор с его запусками, сначала старые (`input`, `answer`, `steps`, `status`, `pending`, `decision`) |
 | `POST /api/agents/runs/{run_id}/decision` | `{"approve": true}` применяет предложенное изменение один раз и возвращает `result`; `false` отклоняет. 409, если у запуска ничего не ждёт решения |
 
@@ -125,15 +149,16 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 
 | Часть | Файлы |
 |---|---|
-| роли и инструменты | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/README.md` |
-| исполнитель | `services/agent/app.py` (API, поток), `executor.py` (цикл шагов, чистые функции), `roles.py` (файлы ролей), `store.py` (разговоры и запуски) |
+| роли и инструменты | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/router.yaml`, `agents/schedules.yaml`, `agents/README.md` |
+| исполнитель | `services/agent/app.py` (API, поток, поток планировщика), `executor.py` (цикл шагов, чистые функции), `roles.py` (файлы ролей), `router.py` (выбор роли), `schedules.py` (когда расписанию пора), `store.py` (разговоры, запуски, состояние расписаний) |
 | инструменты | `services/mcp/app.py` (JSON-RPC), `registry.py` (каталог, проверка аргументов, сокращение результата) |
-| тесты | `services/agent/tests`, `services/mcp/tests` (юнит, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py` (API) |
+| тесты | `services/agent/tests`, `services/mcp/tests` (юнит, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py`, `contract/test_agents_router.py` (API) |
 | подключение | compose `agent` (доверяет `gateway`) и `mcp` (доверяет `agent`); `mcp` — доверенный вызывающий для search, content, graph и planner; маршруты gateway `/api/agents*`; задания и алерты Prometheus |
 | портал | `services/web/static/app.js`: `pageAgents` (роли, запуск с живыми шагами, ответ) |
 
 Чего нет в этой версии: учётных записей пользователей (поэтому разговоры не приватны, и любой, у кого есть
-доступ к API, может принять решение по ожидающему изменению), маршрутизатора, выбирающего роль, фоновых агентов.
-Чат и перепланирование в планировщике по-прежнему работают на своих фиксированных конвейерах.
+доступ к API, может принять решение по ожидающему изменению), цепочки из нескольких ролей на один запрос и
+доставки результата расписания куда-либо, кроме портала. Чат и перепланирование в планировщике по-прежнему
+работают на своих фиксированных конвейерах.
 
 Назад к [оглавлению документации](../README.md) · предыдущая: [Планировщик](08-planner.md)

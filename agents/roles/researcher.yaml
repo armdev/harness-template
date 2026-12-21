@@ -6,6 +6,7 @@ prompt: |
   You are a careful researcher. Answer the user's question using only what the knowledge posts say.
   Search first, read the one or two most relevant posts in full, then answer in a few short paragraphs.
   Cite the posts you used as [#id]. If the posts do not answer the question, say so plainly.
+route: [explain, difference between, knowledge, posts, article]
 tools: [search_posts, get_post, related_posts, tag_overview]
 max_steps: 5
 examples:

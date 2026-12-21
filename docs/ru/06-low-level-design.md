@@ -547,6 +547,7 @@ pull request и `HEAD~1` для push.
 | `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD`, `AGENT_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev`, `agent-dev` | роли сервисов |
 | `GRAPH_DB_PASSWORD`, `NEO4J_HEAP` | `graph-dev`, `512m` | хранилище графа Neo4j |
 | `CHAT_LLM_URL`, `CHAT_MODEL`, `CHAT_LLM_API_KEY` | `http://ollama:11434/v1`, `qwen3:8b`, `not-needed` | модель чата, её же использует перепланирование с ИИ (любой OpenAI-совместимый эндпоинт; пустой URL — ответы только списком источников и планы только по правилам) |
+| `AGENT_SCHEDULER` | `true` | `false`: агенты по расписанию (`agents/schedules.yaml`) запускаются только вручную |
 | `CHAT_THINK` | `false` | `true` — модели в стиле Qwen3 рассуждают перед ответом (чат и планировщик); на CPU медленно |
 | `OLLAMA_KEEP_ALIVE`, `OLLAMA_NUM_PARALLEL`, `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE` | `24h`, `2`, `1`, `8192`, `1`, `q8_0` | контейнер Ollama, настроенный для CPU с большим объёмом RAM ([Планировщик: на CPU](08-planner.md#на-cpu-настроено-для-linux-с-64-гб-ram)) |
 | `LOG_LEVEL` | `INFO` | сервисы |
