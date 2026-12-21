@@ -61,6 +61,14 @@ def test_wrong_credentials_and_bad_tokens_are_refused(api, member):
         assert api.get("/api/posts/1", headers={"authorization": bad}).status_code == 401, bad   # never ignored
 
 
+def test_repeated_wrong_passwords_lock_the_account(api, member):
+    name, _headers, password = member
+    for _ in range(5):
+        assert api.post("/api/auth/login", json={"username": name, "password": "wrong-password"}).status_code == 401
+    locked = api.post("/api/auth/login", json={"username": name, "password": password})
+    assert locked.status_code == 429 and "try again" in locked.json()["detail"]      # even the right password
+
+
 def test_a_client_cannot_name_itself_a_user_with_headers(api):
     forged = {"X-User": ADMIN["username"], "X-User-Role": "admin"}
     assert api.get("/api/users", headers=forged).status_code == 401

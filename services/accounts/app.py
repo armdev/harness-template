@@ -106,25 +106,33 @@ Admin = Annotated[identity.User, Depends(admin)]
 
 @app.post("/login")
 def login(body: LoginIn, _caller: str = Depends(auth)) -> dict:
-    now = datetime.now(UTC)
-    with pool.connection() as conn:
-        row = conn.execute("SELECT name, password_hash, role, failed_logins, locked_until FROM accounts.users "
-                           "WHERE name = %s", (body.username,)).fetchone()
-        if row is not None and row["locked_until"] is not None and row["locked_until"] > now:
-            raise HTTPException(status_code=429, detail="too many wrong passwords; try again in a few minutes")
-        ok = passwords.verify(body.password, row["password_hash"] if row else DUMMY_HASH) and row is not None
-        if not ok:
-            if row is not None:
-                failures = row["failed_logins"] + 1
-                conn.execute("UPDATE accounts.users SET failed_logins = %s, locked_until = %s WHERE name = %s",
-                             (0 if failures >= MAX_FAILURES else failures,
-                              now + LOCK if failures >= MAX_FAILURES else None, row["name"]))
-            raise HTTPException(status_code=401, detail="wrong user name or password")
-        conn.execute("UPDATE accounts.users SET failed_logins = 0, locked_until = NULL WHERE name = %s",
-                     (row["name"],))
+    row, refused = check_password(body)
+    if refused is not None:                       # raised after the transaction: the failure count must be kept
+        raise refused
     token, exp = identity.issue(signing["key"], row["name"], row["role"], TTL)
     return {"token": token, "expires_at": datetime.fromtimestamp(exp, UTC),
             "user": {"name": row["name"], "role": row["role"]}}
+
+
+def check_password(body: LoginIn) -> tuple[dict | None, HTTPException | None]:
+    """(the user, None) when the password is right, else (None, the refusal). Counts failures and locks."""
+    now = datetime.now(UTC)
+    with pool.connection() as conn:
+        row = conn.execute("SELECT name, password_hash, role, failed_logins, locked_until FROM accounts.users "
+                           "WHERE name = %s FOR UPDATE", (body.username,)).fetchone()
+        if row is not None and row["locked_until"] is not None and row["locked_until"] > now:
+            return None, HTTPException(status_code=429,
+                                       detail="too many wrong passwords; try again in a few minutes")
+        if passwords.verify(body.password, row["password_hash"] if row else DUMMY_HASH) and row is not None:
+            conn.execute("UPDATE accounts.users SET failed_logins = 0, locked_until = NULL WHERE name = %s",
+                         (row["name"],))
+            return row, None
+        if row is not None:
+            failures = row["failed_logins"] + 1
+            conn.execute("UPDATE accounts.users SET failed_logins = %s, locked_until = %s WHERE name = %s",
+                         (0 if failures >= MAX_FAILURES else failures,
+                          now + LOCK if failures >= MAX_FAILURES else None, row["name"]))
+    return None, HTTPException(status_code=401, detail="wrong user name or password")
 
 
 @app.get("/me")
