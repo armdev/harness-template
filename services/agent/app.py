@@ -19,7 +19,9 @@ database first, so it happens once across restarts; its result is a stored conve
 propose changes: nobody is there to approve them.
 
 Memory: every run is stored (store.py). A run with `conversation_id` continues that conversation: the model gets
-its last turns as history. Writes: a tool that changes data is never called by the model. The run ends with the
+its last turns as history. A conversation started by a signed-in person (named by the gateway, common.identity)
+is theirs: only they and administrators can read it, continue it or decide its changes; others get 404.
+Writes: a tool that changes data is never called by the model. The run ends with the
 proposed call (`pending`), and only POST /runs/{id}/decision with approve=true makes it, once.
 
 Built for a model on a CPU: one generation at a time, no reasoning tokens (AGENT_THINK=false), JSON replies, tool
@@ -42,7 +44,7 @@ from time import monotonic
 import httpx
 import psycopg
 import yaml
-from fastapi import Depends, HTTPException, Path, Query
+from fastapi import Depends, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -53,6 +55,7 @@ import roles
 import router
 import schedules
 import store
+from common import identity
 from common.llm import ChatModel, ModelUnavailable, ThinkFilter
 from common.service_auth import SignedClient, require_caller
 from common.telemetry import create_app
@@ -172,7 +175,8 @@ def ask(role: roles.Role, messages: list[dict]) -> str:
 
 
 def events_of(role: roles.Role, schemas: list[dict], text: str, conversation_id: str, history: list[dict],
-              origin: str | None = None, may_propose: bool = True, first: dict | None = None) -> Iterator[dict]:
+              origin: str | None = None, may_propose: bool = True, first: dict | None = None,
+              owner: str | None = None) -> Iterator[dict]:
     """The run's events (after `first`, when given). The run is stored before `done`, which carries its id, the
     conversation's, the model and the seconds."""
     t0 = monotonic()
@@ -193,7 +197,7 @@ def events_of(role: roles.Role, schemas: list[dict], text: str, conversation_id:
                      "model": model.model if data["source"] == "model" else None}
             record |= {k: data[k] for k in ("source", "model", "seconds")} | {"pending": data.get("pending")}
             data |= {"conversation_id": conversation_id,
-                     "run_id": store.save(pool, conversation_id, role.name, text, record, origin)}
+                     "run_id": store.save(pool, conversation_id, role.name, text, record, origin, owner)}
         yield ev
 
 
@@ -287,10 +291,19 @@ def respond(events: Iterator[dict], role_name: str, stream: bool) -> StreamingRe
     return StreamingResponse(whole(), media_type="application/json")
 
 
-def continued(conversation_id: str, role_name: str | None) -> tuple[dict, list[dict]]:
-    """The conversation to continue and its history; 404 when unknown, 409 when it is with another role."""
+def visible(conversation: dict | None, user: identity.User | None) -> bool:
+    """May this person see the conversation? Without an owner: everyone. With one: the owner and administrators."""
+    if conversation is None:
+        return False
+    owner = conversation["owner"]
+    return owner is None or (user is not None and (user.admin or user.name == owner))
+
+
+def continued(conversation_id: str, role_name: str | None, user: identity.User | None) -> tuple[dict, list[dict]]:
+    """The conversation to continue and its history; 404 when unknown or someone else's, 409 when it is with
+    another role."""
     known = store.conversation(pool, conversation_id)
-    if known is None:
+    if not visible(known, user):
         raise HTTPException(status_code=404, detail=f"no conversation {conversation_id}")
     if role_name is not None and known["role"] != role_name:
         raise HTTPException(status_code=409, detail=f"conversation {conversation_id} is with the role "
@@ -299,14 +312,16 @@ def continued(conversation_id: str, role_name: str | None) -> tuple[dict, list[d
 
 
 @app.post("/roles/{name}/run")
-def run_role(body: RunIn, name: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$"),
+def run_role(body: RunIn, request: Request, name: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$"),
              _caller: str = Depends(auth)) -> StreamingResponse:
     role, schemas = usable(name)
+    user = identity.user_of(request)
     history: list[dict] = []
     conversation_id = str(body.conversation_id) if body.conversation_id else store.new_id()
     if body.conversation_id:
-        _known, history = continued(conversation_id, name)
-    return respond(events_of(role, schemas, body.input, conversation_id, history), name, body.stream)
+        _known, history = continued(conversation_id, name, user)
+    return respond(events_of(role, schemas, body.input, conversation_id, history,
+                             owner=user.name if user else None), name, body.stream)
 
 
 # ------------------------------------------------------------------ router
@@ -344,19 +359,20 @@ def pick(text: str) -> tuple[str, dict]:
 
 
 @app.post("/run")
-def run_routed(body: RunIn, _caller: str = Depends(auth)) -> StreamingResponse:
+def run_routed(body: RunIn, request: Request, _caller: str = Depends(auth)) -> StreamingResponse:
     """Run the request with the role the router picks; a continued conversation keeps its role."""
+    user = identity.user_of(request)
     if body.conversation_id:
         conversation_id = str(body.conversation_id)
-        known, history = continued(conversation_id, None)
+        known, history = continued(conversation_id, None, user)
         name, how, origin = known["role"], {"role": known["role"], "by": "conversation"}, None
     else:
         conversation_id, history, origin = store.new_id(), [], "router"
         name, how = pick(body.input)
     role, schemas = usable(name)
     first = {"event": "route", "data": how}
-    return respond(events_of(role, schemas, body.input, conversation_id, history, origin, first=first), name,
-                   body.stream)
+    return respond(events_of(role, schemas, body.input, conversation_id, history, origin, first=first,
+                             owner=user.name if user else None), name, body.stream)
 
 
 # ------------------------------------------------------------------ scheduler
@@ -438,28 +454,32 @@ def run_schedule(name: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$"),
 
 # ------------------------------------------------------------------ memory and decisions
 @app.get("/conversations")
-def list_conversations(role: str | None = Query(None, pattern=r"^[a-z][a-z0-9-]{1,40}$"),
+def list_conversations(request: Request, role: str | None = Query(None, pattern=r"^[a-z][a-z0-9-]{1,40}$"),
                        scheduled: bool | None = None, limit: int = Query(20, ge=1, le=100),
                        _caller: str = Depends(auth)) -> dict:
-    return {"conversations": store.conversations(pool, role, limit, scheduled)}
+    user = identity.user_of(request)
+    return {"conversations": store.conversations(pool, role, limit, scheduled, user.name if user else None,
+                                                 bool(user and user.admin))}
 
 
 @app.get("/conversations/{conversation_id}")
-def get_conversation(conversation_id: UUID4, _caller: str = Depends(auth)) -> dict:
+def get_conversation(conversation_id: UUID4, request: Request, _caller: str = Depends(auth)) -> dict:
     found = store.conversation(pool, str(conversation_id))
-    if found is None:
+    if not visible(found, identity.user_of(request)):
         raise HTTPException(status_code=404, detail=f"no conversation {conversation_id}")
     return found | {"runs": store.runs(pool, str(conversation_id))}
 
 
 @app.post("/runs/{run_id}/decision")
-def decide(body: DecisionIn, run_id: UUID4, _caller: str = Depends(auth)) -> dict:
-    """Apply (approve) or drop (reject) the change a run proposed. A run is decided once: 409 after that."""
+def decide(body: DecisionIn, run_id: UUID4, request: Request, _caller: str = Depends(auth)) -> dict:
+    """Apply (approve) or drop (reject) the change a run proposed. A run is decided once: 409 after that.
+    Only someone who may see the run's conversation can decide it; for anyone else the run does not exist."""
+    known = store.run(pool, str(run_id))
+    if known is None or not visible(store.conversation(pool, known["conversation_id"]), identity.user_of(request)):
+        raise HTTPException(status_code=404, detail=f"no run {run_id}")
     claimed = store.claim(pool, str(run_id), body.approve)
     if claimed is None:
         known = store.run(pool, str(run_id))
-        if known is None:
-            raise HTTPException(status_code=404, detail=f"no run {run_id}")
         raise HTTPException(status_code=409, detail=f"run {run_id} has no change waiting for a decision "
                                                     f"(status: {known['status']})")
     pending = claimed["pending"]

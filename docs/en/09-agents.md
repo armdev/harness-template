@@ -152,8 +152,10 @@ Every step is a model call, so a run takes about `steps × one answer`. Keep `ma
 | wiring | compose `agent` (trusts `gateway`) and `mcp` (trusts `agent`); `mcp` is a trusted caller of search, content, graph and planner; gateway routes `/api/agents*`; Prometheus jobs and alerts |
 | portal | `services/web/static/app.js`: `pageAgents` (roles, run with live steps, answer) |
 
-Not in this version: user accounts (so conversations are not private, and anyone who can reach the API can
-decide a pending change), chaining several roles for one request, and delivery of a scheduled result anywhere
+Privacy: a conversation started by a signed-in person is private to them and administrators, including the
+decision on a change it proposed; one started without signing in is open to everyone ([Accounts](10-accounts.md)).
+
+Not in this version: chaining several roles for one request, and delivery of a scheduled result anywhere
 but the portal. Chat and the planner's re-plan still run on their own fixed pipelines.
 
-Back to the [documentation index](../README.md) · previous: [Planner](08-planner.md)
+Back to the [documentation index](../README.md) · previous: [Planner](08-planner.md) · next: [Accounts](10-accounts.md)

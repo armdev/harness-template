@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The application alone: the RAG system (web, gateway, content, search, notify, graph, chat, planner, agent, mcp +
+# The application alone: the RAG system (web, gateway, content, search, notify, graph, chat, planner, agent, mcp, accounts +
 # postgres, kafka, neo4j),
 # without the harness, the console or make. Needs only docker (compose v2) and curl.
 #
@@ -84,34 +84,43 @@ host_ollama_reachable() {
 smoke() {
   printf '\n%sSmoke test%s (create → read → search → related, through the public API)\n' "$B" "$N"
   command -v curl >/dev/null || { fail "curl not found: skipped"; return 0; }
+  local -a AUTH=()                                 # the API may require signing in (AUTH_REQUIRED=true)
+  if curl -fsS "$API/api/auth/me" 2>/dev/null | grep -q '"auth_required":true'; then
+    local login token
+    login=$(curl -fsS -X POST "$API/api/auth/login" -H 'content-type: application/json' \
+            -d "{\"username\":\"$(env_value ADMIN_USER admin)\",\"password\":\"$(env_value ADMIN_PASSWORD admin-dev)\"}") \
+      || { fail "sign-in is required and ADMIN_USER / ADMIN_PASSWORD from .env were refused"; return 1; }
+    token=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' <<< "$login")
+    AUTH=(-H "authorization: Bearer $token"); ok "signed in as $(env_value ADMIN_USER admin) (the API requires it)"
+  fi
   local marker="app$(date +%s)" body id
-  body=$(curl -fsS -X POST "$API/api/posts" -H 'content-type: application/json' \
+  body=$(curl -fsS "${AUTH[@]}" -X POST "$API/api/posts" -H 'content-type: application/json' \
          -d "{\"title\":\"Hello $marker\",\"body\":\"Created by app.sh\",\"author\":\"app-sh\",\"tags\":[\"$marker\"]}") \
     || { fail "POST /api/posts failed"; return 1; }
   id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   ok "created post $id"
-  curl -fsS -o /dev/null "$API/api/posts/$id" && ok "read post $id" || { fail "GET /api/posts/$id failed"; return 1; }
+  curl -fsS "${AUTH[@]}" -o /dev/null "$API/api/posts/$id" && ok "read post $id" || { fail "GET /api/posts/$id failed"; return 1; }
   local searched=0 graphed=0
   for _ in $(seq 1 40); do
-    [ $searched = 1 ] || { curl -fsS "$API/api/search?q=$marker" | grep -q "\"id\":$id" && searched=1; }
-    [ $graphed = 1 ] || { curl -fsS -o /dev/null "$API/api/tags/$marker" 2>/dev/null && graphed=1; }
+    [ $searched = 1 ] || { curl -fsS "${AUTH[@]}" "$API/api/search?q=$marker" | grep -q "\"id\":$id" && searched=1; }
+    [ $graphed = 1 ] || { curl -fsS "${AUTH[@]}" -o /dev/null "$API/api/tags/$marker" 2>/dev/null && graphed=1; }
     [ $searched = 1 ] && [ $graphed = 1 ] && break
     sleep 0.5
   done
   [ $searched = 1 ] && ok "post $id found by search (indexed via Kafka)" || { fail "post $id not searchable after 20s: ./app.sh logs search"; return 1; }
   [ $graphed = 1 ] && ok "post $id in the knowledge graph (tag $marker)" || { fail "post $id not in the graph after 20s: ./app.sh logs graph"; return 1; }
-  curl -fsS "$WEB/api/posts/$id" | grep -q "\"id\":$id" && ok "web portal serves post $id through the gateway" \
+  curl -fsS "${AUTH[@]}" "$WEB/api/posts/$id" | grep -q "\"id\":$id" && ok "web portal serves post $id through the gateway" \
     || { fail "the web portal does not reach the gateway: ./app.sh logs web"; return 1; }
   local answer
-  answer=$(curl -fsS -N --max-time 200 "$WEB/api/chat" -H 'content-type: application/json' \
+  answer=$(curl -fsS "${AUTH[@]}" -N --max-time 200 "$WEB/api/chat" -H 'content-type: application/json' \
            -d "{\"messages\":[{\"role\":\"user\",\"content\":\"What is $marker about?\"}]}")
   grep -q "\"id\": $id" <<< "$answer" \
     && ok "chat answers with post $id among its sources" || { fail "chat did not use post $id: ./app.sh logs chat"; return 1; }
   local team
-  team=$(curl -fsS "$WEB/api/planner/employees") && grep -q '"employees"' <<< "$team" \
+  team=$(curl -fsS "${AUTH[@]}" "$WEB/api/planner/employees") && grep -q '"employees"' <<< "$team" \
     && ok "planner answers through the portal" || { fail "the planner does not answer: ./app.sh logs planner"; return 1; }
   local roles
-  roles=$(curl -fsS "$WEB/api/agents") && grep -q '"name":"researcher"' <<< "$roles" \
+  roles=$(curl -fsS "${AUTH[@]}" "$WEB/api/agents") && grep -q '"name":"researcher"' <<< "$roles" \
     && ok "agent roles are loaded (agents/roles)" || { fail "no agent roles: ./app.sh logs agent"; return 1; }
 }
 
@@ -125,6 +134,7 @@ urls() {
   printf '  %-24s %s\n' "  knowledge graph" "GET  $API/api/posts/{id}/related · /api/tags/{tag}[/posts] · /api/graph/overview"
   printf '  %-24s %s\n' "  notifications" "GET  $API/api/notifications?author="
   printf '  %-24s %s\n' "  chat (RAG answer)" "POST $API/api/chat   (streamed; model: $(env_value CHAT_LLM_URL http://ollama:11434/v1))"
+  printf '  %-24s %s\n' "  sign in" "POST $API/api/auth/login   (user $(env_value ADMIN_USER admin); required: $(env_value AUTH_REQUIRED false))"
   printf '  %-24s %s\n' "  agents (roles + tools)" "GET  $API/api/agents · /api/agents/tools · POST /api/agents/{role}/run"
   printf '  %-24s %s\n' "  planner" "GET  $API/api/planner/employees · /tasks · /plan/{handle} · /status · POST /import · /plan/{handle}/ai[/jobs]"
   if "${DC[@]}" --profile observability ps --status running --services 2>/dev/null | grep -qx prometheus; then

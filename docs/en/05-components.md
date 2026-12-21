@@ -87,6 +87,7 @@ skills (`harness-report`, `harness-steer`), which `harness-coverage` reports hon
 | search | `services/search/app.py`, `indexer.py` | `GET /search` (author and tag filters); `EventConsumer` with a handler upserting `search.documents`; Postgres full-text ranking |
 | notify | `services/notify/app.py`, `consumer.py` | `GET /outbox`; `EventConsumer` with a handler recording one `notify.outbox` row per post (idempotent) |
 | planner | `services/planner/app.py`, `planning.py` | employees, tasks, meetings (Postgres, schema `planner`); task priority with reasons, week schedule around meetings, model re-plan checked by the rules, work graph — see [Planner](08-planner.md) |
+| accounts | `services/accounts/app.py`, `passwords.py` | users, password checks with lockout, tokens signed with the service key; the first administrator from the environment — see [Accounts](10-accounts.md) |
 | agent | `services/agent/app.py`, `executor.py`, `roles.py` | runs a role from `agents/roles/*.yaml` on one step loop (model ↔ tools), streamed; tool results only when no model answers — see [Agents](09-agents.md) |
 | mcp | `services/mcp/app.py`, `registry.py` | the tool catalogue (`agents/tools.yaml`) over JSON-RPC (`tools/list`, `tools/call`): strict argument checks, one signed read-only call per tool, results cut to the kept fields |
 | chat | `services/chat/app.py`, `rag.py` | `POST /chat`: fixed RAG pipeline (search → graph → content → model) answering with `[#id]` citations, streamed as server-sent events; lists the sources when no model is reachable |

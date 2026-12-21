@@ -7,7 +7,7 @@
 #                                 gateway -> planner -> LLM (re-plans a person's tasks),
 #                                 gateway -> agent -> mcp -> search, content, graph, planner (tools); agent -> LLM
 # Events (Kafka):                 content --content.post.created--> search, notify, graph
-# Data:                           postgres (content_svc, search_svc, notify_svc, planner_svc, agent_svc), neo4j (graph), kafka — under DATA_DIR
+# Data:                           postgres (content_svc, search_svc, notify_svc, planner_svc, agent_svc, accounts_svc), neo4j (graph), kafka — under DATA_DIR
 
 name: air-harness
 
@@ -45,7 +45,7 @@ services:
     build: { context: ., dockerfile: libs/common/Dockerfile }
     image: air-harness/service-keys:${APP_TAG:-dev}   # tag of locally built application images
     user: "0:0"                             # chowns each private key to the service uid (10001)
-    entrypoint: ["python", "-m", "common.keygen", "/keys", "gateway", "content", "search", "notify", "graph", "web", "chat", "planner", "mcp", "agent"]
+    entrypoint: ["python", "-m", "common.keygen", "/keys", "gateway", "content", "search", "notify", "graph", "web", "chat", "planner", "mcp", "agent", "accounts"]
     volumes:
       - service-keys:/keys
 
@@ -62,6 +62,7 @@ services:
       FLYWAY_PLACEHOLDERS_SEARCH_DB_PASSWORD: ${SEARCH_DB_PASSWORD:-search-dev}
       FLYWAY_PLACEHOLDERS_NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:-notify-dev}
       FLYWAY_PLACEHOLDERS_PLANNER_DB_PASSWORD: ${PLANNER_DB_PASSWORD:-planner-dev}
+      FLYWAY_PLACEHOLDERS_ACCOUNTS_DB_PASSWORD: ${ACCOUNTS_DB_PASSWORD:-accounts-dev}   # password of accounts_svc
       FLYWAY_PLACEHOLDERS_AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent-dev}   # password of agent_svc (agent's memory)
     volumes:
       - ./db/migrations:/flyway/sql:ro
@@ -180,6 +181,8 @@ services:
       CHAT_URL: http://chat:8000
       PLANNER_URL: http://planner:8000
       AGENT_URL: http://agent:8000
+      ACCOUNTS_URL: http://accounts:8000
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}   # true: every /api call needs a signed-in user (see docs: Accounts)
     volumes:
       - { type: volume, source: service-keys, target: /run/keys/self, read_only: true, volume: { subpath: gateway } }
       - { type: volume, source: service-keys, target: /run/keys/public, read_only: true, volume: { subpath: public } }
@@ -192,6 +195,7 @@ services:
       chat: { condition: service_healthy }
       planner: { condition: service_healthy }
       agent: { condition: service_healthy }
+      accounts: { condition: service_healthy }
 
   content:                                  # owns posts; publishes content.post.created
     <<: [*py, *internal]
@@ -312,6 +316,25 @@ services:
       service-keys: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
 
+  accounts:                                 # the people who can sign in; issues tokens the gateway checks by public key
+    <<: [*py, *internal]
+    build: { context: ., dockerfile: services/accounts/Dockerfile }
+    image: air-harness/accounts:${APP_TAG:-dev}
+    environment:
+      <<: *py-env
+      SERVICE_NAME: accounts
+      TRUSTED_CALLERS: gateway
+      DB_DSN: postgresql://accounts_svc:${ACCOUNTS_DB_PASSWORD:-accounts-dev}@postgres:5432/${POSTGRES_DB:-air_harness}
+      ADMIN_USER: ${ADMIN_USER:-admin}                  # the first administrator, created when there are no users
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev}      # its password (8+ characters); change it outside development
+      TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS:-8}            # how long a sign-in lasts
+    volumes:
+      - { type: volume, source: service-keys, target: /run/keys/self, read_only: true, volume: { subpath: accounts } }
+      - { type: volume, source: service-keys, target: /run/keys/public, read_only: true, volume: { subpath: public } }
+    depends_on:
+      service-keys: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
+
   mcp:                                      # the tools agents may use (agents/tools.yaml), JSON-RPC; writes need a confirm
     <<: [*py, *internal]
     build: { context: ., dockerfile: services/mcp/Dockerfile }
@@ -406,6 +429,8 @@ services:
     command: ["pytest", "-q", "-p", "no:cacheprovider", "contract"]
     environment:
       GATEWAY_URL: http://gateway:8000
+      ADMIN_USER: ${ADMIN_USER:-admin}      # the contract suite signs in as the administrator to create test users
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev}
       CONTENT_URL: http://content:8000      # used only to prove unsigned calls are rejected
       WEB_URL: http://web:8000              # the portal: serves the client, forwards /api/* to the gateway
     volumes:
@@ -417,14 +442,16 @@ services:
     profiles: [tools]
     working_dir: /repo
     command: ["pytest", "-q", "-p", "no:cacheprovider", "libs/common/tests", "services/planner/tests",
-              "services/agent/tests", "services/mcp/tests"]
+              "services/agent/tests", "services/mcp/tests", "services/accounts/tests", "services/gateway/tests"]
     environment:                            # the mounted source, not the copy baked into the image
-      PYTHONPATH: /repo/libs/common:/repo/services/planner:/repo/services/agent:/repo/services/mcp
+      PYTHONPATH: /repo/libs/common:/repo/services/planner:/repo/services/agent:/repo/services/mcp:/repo/services/accounts:/repo/services/gateway
     volumes:
       - ./libs:/repo/libs:ro
       - ./services/planner:/repo/services/planner:ro
       - ./services/agent:/repo/services/agent:ro
       - ./services/mcp:/repo/services/mcp:ro
+      - ./services/accounts:/repo/services/accounts:ro
+      - ./services/gateway:/repo/services/gateway:ro
       - ./agents:/repo/agents:ro            # the shipped roles and tools are checked by the unit tests
     network_mode: none
 
@@ -438,6 +465,8 @@ services:
     environment:
       GATEWAY_URL: http://gateway:8000
       DATASETS_DIR: /repo/datasets
+      ADMIN_USER: ${ADMIN_USER:-admin}      # used to sign in only when the API requires it (AUTH_REQUIRED=true)
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev}
     volumes:
       - ./tools/seed.py:/repo/tools/seed.py:ro
       - ./services/web/static/datasets:/repo/datasets:ro

@@ -5,6 +5,9 @@ sends X-Caller, X-Timestamp and X-Signature. The callee accepts a request only w
 its TRUSTED_CALLERS, the caller's public key is in KEYS_DIR/public/<caller>.pem, the signature verifies and
 the timestamp is within MAX_CLOCK_SKEW seconds.
 
+When the call is made for a signed-in person (common.identity.current), X-User and X-User-Role are sent too and
+their values are signed with the path (for_user), so a callee can trust the user its trusted caller names.
+
   client = SignedClient(os.environ["CONTENT_URL"])        # caller side; identity = SERVICE_NAME
   @app.get("/x", dependencies=[Depends(require_caller())]) # callee side
 """
@@ -23,6 +26,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from fastapi import HTTPException, Request
 
+from common import identity
 from common.telemetry import REQUEST_ID_HEADER, request_id
 
 HEADER_CALLER, HEADER_TS, HEADER_SIG = "X-Caller", "X-Timestamp", "X-Signature"
@@ -36,9 +40,16 @@ def canonical(method: str, target: str, timestamp: str, body: bytes) -> bytes:
     return "\n".join((method.upper(), target, timestamp, hashlib.sha256(body).hexdigest())).encode()
 
 
-def sign(key: Ed25519PrivateKey, method: str, target: str, body: bytes, now: float | None = None) -> dict[str, str]:
+def for_user(target: str, user: str) -> str:
+    """The signed target of a call made for a person: the path plus a line naming the user ("name:role").
+    Without a user it is the path alone, so anonymous calls are signed exactly as before."""
+    return f"{target}\nuser={user}" if user else target
+
+
+def sign(key: Ed25519PrivateKey, method: str, target: str, body: bytes, now: float | None = None,
+         user: str = "") -> dict[str, str]:
     ts = str(int(time.time() if now is None else now))
-    sig = key.sign(canonical(method, target, ts, body))
+    sig = key.sign(canonical(method, for_user(target, user), ts, body))
     return {HEADER_TS: ts, HEADER_SIG: base64.b64encode(sig).decode()}
 
 
@@ -70,6 +81,8 @@ class Verifier:
         try:
             if abs((time.time() if now is None else now) - int(ts)) > self.max_skew:
                 raise AuthError(401, "timestamp outside the allowed clock skew")
+            if named := h.get(identity.HEADER_USER.lower()):     # the user is part of what was signed
+                target = for_user(target, f"{named}:{h.get(identity.HEADER_ROLE.lower(), '')}")
             self._public_key(caller).verify(base64.b64decode(sig), canonical(method, target, ts, body))
         except AuthError:
             raise
@@ -124,7 +137,13 @@ class SignedClient:
         self._sign_body(request, await request.aread())
 
     def _sign_body(self, request: httpx.Request, body: bytes) -> None:
-        request.headers.update(sign(self._key, request.method, request.url.raw_path.decode(), body))
+        for header in (identity.HEADER_USER, identity.HEADER_ROLE):      # never forward what a client sent
+            request.headers.pop(header, None)
+        user = identity.current.get()
+        if user is not None:
+            request.headers[identity.HEADER_USER], request.headers[identity.HEADER_ROLE] = user.name, user.role
+        request.headers.update(sign(self._key, request.method, request.url.raw_path.decode(), body,
+                                    user=user.signed_part() if user else ""))
         request.headers[HEADER_CALLER] = self.identity
         if rid := request_id.get():
             request.headers[REQUEST_ID_HEADER] = rid

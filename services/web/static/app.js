@@ -5,8 +5,35 @@ const view = document.getElementById("view");
 const TAG_RE = /^[a-z0-9-]{1,32}$/, AUTHOR_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 // ------------------------------------------------------------------ helpers
+// Signing in is optional unless the API requires it (session.required). The token lives in this browser only.
+const TOKEN_KEY = "rag-web.token";
+const session = { user: null, required: false, token: null };
+try { session.token = localStorage.getItem(TOKEN_KEY); } catch { /* storage unavailable */ }
+const authHeaders = () => (session.token ? { authorization: `Bearer ${session.token}` } : {});
+const jsonHeaders = () => ({ "content-type": "application/json", ...authHeaders() });
+function setToken(token) {
+  session.token = token;
+  try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ }
+}
+async function whoami() {
+  let r = await fetch("/api/auth/me", { headers: authHeaders() });
+  if (r.status === 401 && session.token) { setToken(null); r = await fetch("/api/auth/me"); }   // the token expired
+  const me = r.ok ? await r.json() : { user: null, auth_required: false };
+  session.user = me.user; session.required = me.auth_required;
+  const who = document.getElementById("who");
+  who.innerHTML = session.user ? `<span title="${esc(session.user.role)}">${esc(session.user.name)}</span> <a href="#/login" id="signout">sign out</a>`
+    : `<a href="#/login">Sign in</a>`;
+  const out = document.getElementById("signout");
+  if (out) out.onclick = ev => { ev.preventDefault(); setToken(null); whoami().then(() => go("#/login")); };
+}
+
 async function api(path, opts = {}) {
-  const r = await fetch("/api" + path, { headers: { "content-type": "application/json" }, ...opts });
+  const r = await fetch("/api" + path, { headers: jsonHeaders(), ...opts });
+  if (r.status === 401 && path !== "/auth/login" && !path.startsWith("/auth/password")) {       // signed out, or sign-in is required
+    if (session.token) setToken(null);
+    await whoami();
+    if (!location.hash.startsWith("#/login")) go("#/login?next=" + encodeURIComponent(location.hash));
+  }
   const text = await r.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -506,7 +533,7 @@ async function pageChat() {
     const mine = controller, generation = chatGeneration;
     activeStream = mine; saveChat(turns);
     try {
-      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" },
+      const r = await fetch("/api/chat", { method: "POST", headers: jsonHeaders(),
         body: JSON.stringify({ messages }), signal: controller.signal });
       if (!r.ok) {
         const body = await r.json().catch(() => ({}));
@@ -893,7 +920,7 @@ async function pageAgents(arg, q) {
     activeStream = controller; run.disabled = true; stop.hidden = false; form.input.value = ""; draw();
     stop.onclick = () => controller.abort();
     try {
-      const r = await fetch(auto ? "/api/agents/run" : `/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: { "content-type": "application/json" },
+      const r = await fetch(auto ? "/api/agents/run" : `/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: jsonHeaders(),
         body: JSON.stringify({ input: text, ...(cid ? { conversation_id: cid } : {}) }), signal: controller.signal });
       if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(typeof b.detail === "string" ? b.detail : r.statusText); }
       const reader = r.body.getReader(), dec = new TextDecoder();
@@ -928,8 +955,45 @@ async function pageAgents(arg, q) {
   };
 }
 
+// ------------------------------------------------------------------ Sign in
+async function pageLogin(_arg, q) {
+  const next = q.get("next") || "#/";
+  view.innerHTML = `<div class="card login"><h1>${session.user ? `Signed in as ${esc(session.user.name)}` : "Sign in"}</h1>
+    <p class="sub">${session.required ? "This application requires signing in." : "Signing in is optional here. When you are signed in, your agent conversations are private: only you and administrators can read them or approve the changes they propose."}</p>
+    <form id="lf" class="form"><label>User name <input name="username" autocomplete="username" required maxlength="64"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+      <div class="row"><button class="primary">Sign in</button><span id="lerr" class="error"></span></div></form>
+    ${session.user && session.user.role === "admin" ? `<h2>Add a user</h2><form id="uf" class="form">
+      <label>User name <input name="name" required pattern="[a-z0-9][a-z0-9._-]{1,31}" title="lowercase letters, digits, dot, dash, underscore"></label>
+      <label>Password (8+ characters) <input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="200"></label>
+      <label>Role <select name="role"><option>member</option><option>admin</option></select></label>
+      <div class="row"><button>Add user</button><span id="umsg" class="hint"></span></div></form><div id="ulist"></div>` : ""}</div>`;
+  const err = document.getElementById("lerr");
+  document.getElementById("lf").onsubmit = async ev => {
+    ev.preventDefault(); err.textContent = "";
+    const f = new FormData(ev.target);
+    try {
+      const r = await api("/auth/login", { method: "POST", body: JSON.stringify({ username: f.get("username"), password: f.get("password") }) });
+      setToken(r.token); await whoami(); go(next.startsWith("#/login") ? "#/" : next);
+    } catch (e) { err.textContent = e.message; }
+  };
+  const uf = document.getElementById("uf");
+  if (uf) {
+    const list = async () => {
+      const users = (await get("/users")).users;
+      document.getElementById("ulist").innerHTML = `<ul class="list">${users.map(u => `<li><b>${esc(u.name)}</b> <span class="chip score">${esc(u.role)}</span> <span class="m">since ${when(u.created_at)}</span></li>`).join("")}</ul>`;
+    };
+    uf.onsubmit = async ev => {
+      ev.preventDefault(); const f = new FormData(uf), msg = document.getElementById("umsg");
+      try { const u = await api("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(f)) }); msg.textContent = `added ${u.name}`; uf.reset(); await list(); }
+      catch (e) { msg.textContent = e.message; }
+    };
+    await list();
+  }
+}
+
 // ------------------------------------------------------------------ router
-const routes = { "": pageAnalyze, search: pageSearch, write: pageWrite, post: pagePost, tag: pageTag, author: pageAuthor, graph: pageGraph, chat: pageChat, plan: pagePlan, agents: pageAgents };
+const routes = { "": pageAnalyze, search: pageSearch, write: pageWrite, post: pagePost, tag: pageTag, author: pageAuthor, graph: pageGraph, chat: pageChat, plan: pagePlan, agents: pageAgents, login: pageLogin };
 
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -939,6 +1003,7 @@ async function route() {
   if (activeStream) { activeStream.abort(); activeStream = null; }
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("active", a.dataset.route === name));
   const page = routes[name] || pageAnalyze;
+  if (session.required && !session.user && name !== "login") { go("#/login?next=" + encodeURIComponent(location.hash)); return; }
   view.innerHTML = `<p class="empty">loading…</p>`;
   window.scrollTo(0, 0);
   try { await page(arg, new URLSearchParams(query || "")); } catch (e) { fail(e); }
@@ -950,4 +1015,4 @@ document.getElementById("quick-search").onsubmit = ev => {
   if (q) go("#/search?" + new URLSearchParams({ q }));
 };
 window.addEventListener("hashchange", route);
-route();
+whoami().catch(() => {}).then(route);

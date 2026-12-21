@@ -11,11 +11,12 @@ client ──HTTP──> gateway <───────────────�
                     ├─────signed──────────────────────────────────────────────└──> graph
                     ├─signed─> chat ──signed──> search, graph, content (retrieval) ──> LLM (OpenAI-compatible)
                     ├─signed─> planner (employees, tasks, meetings; week plans) ──> LLM (re-plan)
+                    ├─signed─> accounts (users, passwords; issues tokens the gateway checks by public key)
                     └─signed─> agent (roles: agents/roles/*.yaml) ──> LLM; ──signed──> mcp (tools: agents/tools.yaml)
                                                         mcp ──signed──> search, content, graph, planner (reads; a write
                                                         only after a person approved it)
-        content, search, notify, planner, agent ─ postgres: one role and schema each (content_svc/content, search_svc/search,
-                                  notify_svc/notify, planner_svc/planner, agent_svc/agent)
+        content, search, notify, planner, agent, accounts ─ postgres: one role and schema each (content_svc/content, search_svc/search,
+                                  notify_svc/notify, planner_svc/planner, agent_svc/agent, accounts_svc/accounts)
         graph ─ neo4j: (:Author)-[:WROTE]->(:Post)-[:TAGGED]->(:Tag); its schema in db/graph (graph-init)
 ```
 
@@ -30,6 +31,9 @@ client ──HTTP──> gateway <───────────────�
   (read-only, claimed in the database so they fire once).
 - Service-to-service calls are signed (Ed25519, `common.service_auth`). A callee accepts only the callers
   listed in its `TRUSTED_CALLERS`. New call = `SignedClient` + callee's `TRUSTED_CALLERS` + key in `service-keys`.
+- A person is recognised only at the gateway (a token signed by `accounts`, `common.identity`). Downstream the
+  user travels as `X-User`, set by `SignedClient` and covered by the request signature; read it with
+  `identity.user_of(request)` after `require_caller()`. Never trust a user header from anywhere else.
 - Each service has its own database role (`<name>_svc`) and schema. Schema changes go only into `db/migrations`
   (Flyway); a committed migration is never edited. The graph store's constraints go only into `db/graph/*.cypher`.
 - Kafka topics are created by `kafka-init`; auto-create is off. New topic = new entry there.

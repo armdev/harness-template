@@ -203,3 +203,8 @@ a.role .m { color: var(--muted); font-size: 13px; margin: 0; }
 .chip.warnchip { background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--critical); font-size: 11px; }
 .chip.tool.writes { outline: 1px solid var(--critical); } .chip.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
 .convs li { padding: 6px 0; } .convs .m { color: var(--muted); font-size: 12px; }
+
+/* ------------------------------------------------------------------ Sign in */
+.who { display: inline-flex; gap: 8px; align-items: center; padding: 6px 4px 6px 12px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.who span { color: var(--ink); font-weight: 600; }
+.login { max-width: 520px; margin: 24px auto; } .login h2 { margin-top: 24px; }
