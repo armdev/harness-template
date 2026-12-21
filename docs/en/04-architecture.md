@@ -101,13 +101,13 @@ flowchart LR
     gw -->|signed Ed25519| kg[graph<br/>knowledge graph]
     gw -->|signed · streamed| chat[chat<br/>RAG answers]
     chat -->|retrieve| search & kg & content
-    chat -.->|OpenAI-compatible| llm[(LLM<br/>Ollama or hosted)]
+    chat -->|signed · the model| agent
+    planner -->|signed · the model| agent
     gw -->|signed Ed25519| planner[planner<br/>tasks · meetings · plans]
-    planner -.->|re-plan| llm
     gw -->|signed| accounts[accounts<br/>users · tokens]
     accounts -->|accounts_svc · schema accounts| pg
     gw -->|signed · streamed| agent[agent<br/>roles · step loop]
-    agent -.->|OpenAI-compatible| llm
+    agent -.->|OpenAI-compatible| llm[(LLM<br/>Ollama or hosted)]
     agent -->|JSON-RPC| mcp[mcp<br/>tool catalogue]
     mcp -->|signed GET| search & content & kg & planner
     planner -->|planner_svc · schema planner| pg
@@ -130,10 +130,10 @@ flowchart LR
 | search | indexes events; full-text search with author and tag filters | internal `:8000` | `search.documents` (role `search_svc`) | gateway, chat, mcp |
 | notify | records one notification per new post (stand-in for e-mail); lists them | internal `:8000` | `notify.outbox` (role `notify_svc`) | gateway |
 | graph | knowledge graph of authors, posts and tags; related posts, tag neighbourhoods, tagged posts, overview | internal `:8000` | Neo4j (`Author`, `Post`, `Tag`; schema in `db/graph`) | gateway, chat, mcp |
-| chat | answers questions: search → graph → content → model, citing `[#id]`, streamed (SSE); sources only without a model | internal `:8000` | — (calls a model at `CHAT_LLM_URL`) | gateway |
+| chat | answers questions: search → graph → content → model, citing `[#id]`, streamed (SSE); sources only without a model | internal `:8000` | — (the model through `agent`) | gateway |
 | planner | employees, Jira-style tasks, meetings; task priority with reasons, week plans around meetings, model re-plan checked by the rules, work graph ([details](08-planner.md)) | internal `:8000` | `planner.employees`, `tasks`, `meetings` (role `planner_svc`) | gateway, mcp |
 | accounts | the people who can sign in: passwords (scrypt), tokens signed with its service key ([details](10-accounts.md)) | internal `:8000` | `accounts.users` (role `accounts_svc`) | gateway |
-| agent | runs a role (`agents/roles/*.yaml`): the model picks tools step by step, then answers; streamed; stores conversations; changes to data wait for a person's approval ([details](09-agents.md)) | internal `:8000` | `agent.conversations`, `runs` (role `agent_svc`); role files | gateway |
+| agent | runs a role (`agents/roles/*.yaml`): the model picks tools step by step, then answers; streamed; stores conversations; changes to data wait for a person's approval ([details](09-agents.md)) | internal `:8000` | `agent.conversations`, `runs` (role `agent_svc`); role files; the only caller of the model (`CHAT_LLM_URL`) | gateway, chat, planner |
 | mcp | the tools agents may use (`agents/tools.yaml`) over JSON-RPC in MCP's shape; each tool is one checked call, read-only unless confirmed | internal `:8000` | — (catalogue file) | agent |
 
 ### Cross-cutting decisions

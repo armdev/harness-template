@@ -2,6 +2,9 @@
 
 A role says who the agent is (prompt), what it may use (tools, by name from the catalogue) and how far it may go
 (max_steps). A file that is not usable does not stop the others: it is reported as a problem.
+
+`kind: pipeline` is a prompt only: the wording of a fixed pipeline that lives in another service (Chat, the
+planner's re-plan). It has no tools, is not run or routed here, and is used through POST /model/chat/completions.
 """
 from __future__ import annotations
 
@@ -13,7 +16,8 @@ import yaml
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 FIELDS = {"name", "title", "description", "prompt", "tools", "max_steps", "max_tokens", "temperature", "examples",
-          "without_model", "allow_writes", "route"}
+          "without_model", "allow_writes", "route", "kind"}
+KINDS = ("agent", "pipeline")
 
 
 class RoleError(ValueError):
@@ -34,6 +38,7 @@ class Role:
     without_model: tuple[dict, ...] = field(default_factory=tuple)
     allow_writes: bool = False             # may propose calls of tools that change data (a person approves each)
     route: tuple[str, ...] = ()            # words or phrases that send a request to this role (the router)
+    kind: str = "agent"                    # "pipeline": a prompt for a fixed pipeline elsewhere, not a runnable agent
 
     def card(self) -> dict:
         """What a client shows before a run."""
@@ -57,6 +62,14 @@ def parse(path: Path) -> Role:
     for key in ("title", "description", "prompt"):
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise RoleError(f"{path.name}: {key} is required")
+    kind = raw.get("kind", "agent")
+    if kind not in KINDS:
+        raise RoleError(f"{path.name}: kind is one of {', '.join(KINDS)}")
+    if kind == "pipeline":
+        if extra := sorted(set(raw) & {"tools", "without_model", "allow_writes", "route", "max_steps", "examples"}):
+            raise RoleError(f"{path.name}: a pipeline role is a prompt only; remove {', '.join(extra)}")
+        return Role(name, raw["title"].strip(), " ".join(raw["description"].split()), raw["prompt"].strip(), (),
+                    kind="pipeline")
     tools = raw.get("tools")
     if not isinstance(tools, list) or not tools or not all(isinstance(t, str) for t in tools):
         raise RoleError(f"{path.name}: tools must be a non-empty list of tool names")

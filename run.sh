@@ -239,7 +239,7 @@ if [ $LLM = 1 ]; then
     tools/ollama-pull.sh "http://127.0.0.1:$OLLAMA_PORT" "$LLM_MODEL" host \
       && ok "your Ollama serves $LLM_MODEL (LLM_BASE_URL=$LLM_BASE_URL)" \
       || warn "no model yet: the review agent reports BLIND and Chat lists the sources until it is pulled"
-    docker compose exec -T chat python -c "import urllib.request; urllib.request.urlopen('http://host.docker.internal:$OLLAMA_PORT/api/tags', timeout=3)" >/dev/null 2>&1 \
+    docker compose exec -T agent python -c "import urllib.request; urllib.request.urlopen('http://host.docker.internal:$OLLAMA_PORT/api/tags', timeout=3)" >/dev/null 2>&1 \
       || warn "the containers cannot reach your Ollama (it listens on 127.0.0.1 only, the Linux default): sudo systemctl edit ollama → Environment=OLLAMA_HOST=0.0.0.0, then restart it"
   else
     run make -s llm LLM_MODEL="$LLM_MODEL" && ok "model ready on http://$HOST:$OLLAMA_PORT/v1; this run reviews with it (LLM_BASE_URL=$LLM_BASE_URL)" \

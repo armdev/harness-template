@@ -3,7 +3,8 @@ import json
 import httpx
 import pytest
 
-from common.llm import ChatModel, ModelUnavailable, ThinkFilter, delta_text
+from common import llm
+from common.llm import AgentModel, ChatModel, ModelUnavailable, ThinkFilter, delta_text
 
 
 def sse(*pieces: str) -> bytes:
@@ -93,3 +94,81 @@ def test_think_filter_drops_reasoning_even_when_tags_are_split(pieces):
 def test_think_filter_keeps_text_and_lone_angle_brackets():
     f = ThinkFilter()
     assert "".join(f.feed(p) for p in ["a < b", " and <t", "ag>"]) + f.flush() == "a < b and <tag>"
+
+
+def test_a_busy_model_is_retried_then_given_up(monkeypatch):
+    monkeypatch.setattr(llm.time, "sleep", lambda s: waits.append(s))
+    waits, calls = [], []
+
+    def busy_twice(request):
+        calls.append(1)
+        return httpx.Response(503, text="loading") if len(calls) < 3 else httpx.Response(200, content=sse("ok"))
+
+    assert list(model(busy_twice).stream([])) == ["ok"] and waits == [1.0, 3.0]
+    calls.clear()
+    waits.clear()
+    with pytest.raises(ModelUnavailable, match="HTTP 429"):
+        list(model(lambda r: calls.append(1) or httpx.Response(429, text="slow down")).stream([]))
+    assert len(calls) == 3
+    calls.clear()
+    with pytest.raises(ModelUnavailable, match="HTTP 401"):                 # not a "busy" answer: no retry
+        list(model(lambda r: calls.append(1) or httpx.Response(401, text="bad key")).stream([]))
+    assert len(calls) == 1
+
+
+def test_an_error_line_in_the_stream_is_a_failure():
+    assert delta_text('data: {"choices": [{"delta": {"content": "x"}}]}') == "x"
+    with pytest.raises(ModelUnavailable, match="the model is unavailable"):
+        delta_text('data: {"error": {"message": "the model is unavailable"}}')
+
+
+class FakeAgent:
+    """What AgentModel needs of a SignedClient: get() and stream()."""
+
+    def __init__(self, handler):
+        self.http, self.requests = httpx.Client(base_url="http://agent.test/model",
+                                                transport=httpx.MockTransport(handler)), []
+
+    def get(self, url, **kw):
+        return self.http.get(url, **kw)
+
+    def stream(self, method, url, **kw):
+        self.requests.append(kw.get("json"))
+        return self.http.stream(method, url, **kw)
+
+    def close(self):
+        self.http.close()
+
+
+def agent(status=None, body=None):
+    def handler(request):
+        if request.url.path == "/model/status":
+            return httpx.Response(200, json=status) if status is not None else httpx.Response(503)
+        return httpx.Response(200, content=body or sse("hi"))
+    return FakeAgent(handler)
+
+
+def test_agent_model_takes_name_and_settings_from_the_agent():
+    m = AgentModel(agent({"name": "qwen3:8b", "configured": True, "think": False, "reachable": True, "waiting": 0}),
+                   role="chat")
+    assert m.configured and m.model == "qwen3:8b" and m.think is False and m.available()
+    down = AgentModel(agent(None))
+    assert not down.configured and down.model is None and not down.available()
+    assert not AgentModel().configured                                   # not connected yet
+
+
+def test_agent_model_sends_the_role_and_passes_heartbeats_on():
+    body = b": waiting\n\n" + sse("Hel", "lo")
+    client = agent({"configured": True}, body)
+    m = AgentModel(client, role="chat")
+    assert list(m.stream([{"role": "user", "content": "q"}], json_mode=True, heartbeats=True)) == ["", "Hel", "lo"]
+    sent = client.requests[0]
+    assert sent["role"] == "chat" and sent["response_format"] == {"type": "json_object"} and "model" not in sent
+    assert list(m.stream([{"role": "user", "content": "q"}])) == ["Hel", "lo"]            # no heartbeats asked for
+    failing = AgentModel(agent({"configured": True}, sse("par") [:-len(b"data: [DONE]\n\n")] +
+                               b'data: {"error": {"message": "the model is unavailable"}}\n\n'))
+    got = []
+    with pytest.raises(ModelUnavailable):
+        for piece in failing.stream([]):
+            got.append(piece)
+    assert got == ["par"]

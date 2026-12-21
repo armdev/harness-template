@@ -860,6 +860,8 @@ async function pageAgents(arg, q) {
       ${roles.map(r => `<a class="card role${r.name === role.name ? " on" : ""}" href="#/agents/${encodeURIComponent(r.name)}">
         <h2>${esc(r.title)}${r.allow_writes ? ` <span class="chip warnchip" title="may propose changes; you approve each one">proposes changes</span>` : ""}</h2><p class="m">${esc(r.description)}</p></a>`).join("")}
         <p class="hint">Add a role: one YAML file in <code>agents/roles/</code>. No restart needed.</p>
+        ${(list.pipelines || []).length ? `<p class="hint">The same folder holds the prompts of the fixed pipelines: ${list.pipelines.map(p =>
+          `<b title="${esc(p.description)}">${esc(p.title)}</b> (<code>${esc(p.name)}.yaml</code>)`).join(", ")}. One model serves them all, one answer at a time.</p>` : ""}
         ${recent.conversations.length ? `<div class="card"><h2>Recent conversations</h2><ul class="list convs">${recent.conversations.map(c =>
           `<li><a href="#/agents/${encodeURIComponent(c.role)}?c=${encodeURIComponent(c.id)}">${esc(c.title)}</a><div class="m">${auto ? esc(c.role) + " · " : ""}${c.runs} turn(s) · ${when(c.updated_at)}</div></li>`).join("")}</ul></div>` : ""}
         ${sched.schedules.length || sched.problems.length ? `<div class="card"><h2>Scheduled</h2>${sched.problems.map(p => `<p class="error">${esc(p)}</p>`).join("")}

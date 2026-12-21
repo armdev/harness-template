@@ -82,6 +82,34 @@ Two tools change data: `set_task_status` and `reassign_task`. A role may use the
 `mcp` enforces this too: it refuses a writing tool without the confirmation. The reason for the rule: the model
 reads posts and task texts that anyone can write, so it can be talked into things. It may propose; a person acts.
 
+## One path to the model
+
+The agent service is the only one that talks to the language model. Chat and the planner's re-plan keep their
+fixed pipelines (search → graph → answer; rules → model → rules), but reach the model through the agent service:
+
+```mermaid
+flowchart LR
+    chat[chat<br/>fixed RAG pipeline] -->|"signed · POST /model/chat/completions"| agent
+    planner[planner<br/>rules + re-plan] -->|"signed"| agent
+    roles[agent roles<br/>step loop] --> agent[agent<br/>one queue · one model client]
+    agent -.->|OpenAI-compatible| llm[(LLM)]
+```
+
+- **One queue.** An agent's step, a chat answer and a re-plan take the same lock, so on a CPU they run one after
+  the other instead of slowing each other down. `GET /api/agents/model` shows the model and how many wait.
+- **One place for the model's settings** (`CHAT_LLM_URL`, `CHAT_MODEL`, `CHAT_THINK`): the agent service.
+- **Prompts are files.** The wording of Chat and of the re-plan are roles of `kind: pipeline`
+  (`agents/roles/chat.yaml`, `replan.yaml`). The agent service puts the role's prompt in front of the system
+  message the pipeline sends (the posts; the answer format). They are listed under `pipelines`, and are not run
+  or routed as agents.
+- **Keep-alives.** While a generation waits for its turn, the agent sends a comment line every 10 s and Chat
+  passes it on, so a long wait does not cut the stream.
+- **Retries.** A model that answers 429 or 5xx (busy, still loading) is tried twice more, after 1 s and 3 s.
+
+The endpoint is the OpenAI streaming format (`common.llm.AgentModel` is its client), signed like every call
+between services. If the agent service is down, Chat lists the posts it found and the planner returns the rules'
+plan, as they do without a model.
+
 ## The router
 
 `POST /api/agents/run` takes a request without a role. The router (`services/agent/router.py`) picks the role,
@@ -106,7 +134,8 @@ Two schedules ship: `morning-overload` (team-lead, weekdays 08:30 UTC) and `inci
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/agents` | the roles (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `problems` (role files that could not be used, with the reason), and the `model` |
+| `GET /api/agents` | the roles (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `pipelines` (prompts of fixed pipelines), `problems` (role files that could not be used, with the reason), and the `model` |
+| `GET /api/agents/model` | the model behind chat, planner and agents: `name`, `configured`, `reachable`, `think`, `waiting` |
 | `GET /api/agents/tools` | the tool catalogue: `name`, `description`, `inputSchema` (JSON schema of the arguments) |
 | `POST /api/agents/{role}/run` | body `{"input": "...", "stream": true, "conversation_id": "<optional>"}`. Streams server-sent events; with `"stream": false` returns one JSON object `{role, answer, steps, source, model, seconds, run_id, conversation_id, pending?}` |
 | `POST /api/agents/run` | the same, but the router picks the role; first event `route` `{role, by, keywords?}` (also in the JSON answer) |
@@ -156,6 +185,7 @@ Privacy: a conversation started by a signed-in person is private to them and adm
 decision on a change it proposed; one started without signing in is open to everyone ([Accounts](10-accounts.md)).
 
 Not in this version: chaining several roles for one request, and delivery of a scheduled result anywhere
-but the portal. Chat and the planner's re-plan still run on their own fixed pipelines.
+but the portal. Chat and the planner's re-plan keep their fixed steps on purpose (one model call, predictable); only their model
+access and wording moved to the agent service.
 
 Back to the [documentation index](../README.md) · previous: [Planner](08-planner.md) · next: [Accounts](10-accounts.md)

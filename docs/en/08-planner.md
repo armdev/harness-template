@@ -133,7 +133,7 @@ and never to make the same work twice.
 | a short, structured answer | `response_format: json_object` and at most 1536 answer tokens | `planner/app.py` |
 | a short prompt | only the 30 most important tasks, descriptions cut to 160 characters; the rest keep the rules' order | `planning.MODEL_TASKS` |
 | prompt cache | what changes least comes first, the instruction last: a re-plan of the same person with a new instruction lets Ollama reuse the cached prompt prefix | `planning.prompt` |
-| one generation at a time | one worker thread in the planner: two at once on the same cores each run at about half speed, so a queue finishes the first one sooner | `planner/jobs.py` |
+| one generation at a time | the model is reached through the agent service, where chat, agents and re-plans share one queue; plus one worker thread in the planner: two at once on the same cores each run at about half speed, so a queue finishes the first one sooner | `planner/jobs.py` |
 | never twice | identical requests share a job; a model answer is cached by everything the model saw (data and instruction), so asking again costs nothing until the data changes | `planner/jobs.py` |
 | model stays in RAM | the model is kept loaded for 24 h after the last request; loading 5–20 GB from disk takes longer than an answer | `OLLAMA_KEEP_ALIVE=24h` |
 | leaner KV cache | flash attention plus an 8-bit KV cache: half the memory traffic with practically the same answers | `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` |

@@ -8,7 +8,8 @@ search (posts matching the question's words) → graph (their closest neighbours
   event: done     data: {"citations": [id...], "model": "<name>" | null}              (once, last)
   event: error    data: {"detail": "..."}                                              (model failed mid-answer)
 
-Without a reachable model (CHAT_LLM_URL empty or down) the answer lists the retrieved posts instead.
+The model is reached through the agent service (AGENT_URL/model), with the `chat` role's prompt
+(agents/roles/chat.yaml). Without a reachable model the answer lists the retrieved posts instead.
 """
 from __future__ import annotations
 
@@ -23,16 +24,14 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from common.llm import ChatModel, ModelUnavailable, ThinkFilter
+from common.llm import AgentModel, ModelUnavailable, ThinkFilter
 from common.service_auth import SignedClient, require_caller
 from common.telemetry import create_app
 from rag import NO_SOURCES, build_messages, citations, event, fallback_answer, retrieval_words, search_query
 
 log = logging.getLogger(__name__)
 clients: dict[str, SignedClient] = {}
-model = ChatModel(os.environ.get("CHAT_LLM_URL", ""), os.environ.get("CHAT_MODEL", "qwen3:8b"),
-                  api_key=os.environ.get("CHAT_LLM_API_KEY", "not-needed"),
-                  think=os.environ.get("CHAT_THINK", "false").lower() == "true")   # no reasoning: fast on a CPU
+model = AgentModel(role="chat")     # the model, through the agent service: one queue for every generation
 GRAPH_SEEDS, GRAPH_PER_SEED, GRAPH_MAX = 3, 2, 3      # neighbours of the 3 best hits, 2 each, at most 3 in total
 
 
@@ -40,6 +39,7 @@ GRAPH_SEEDS, GRAPH_PER_SEED, GRAPH_MAX = 3, 2, 3      # neighbours of the 3 best
 async def lifespan(_app):
     for name in ("search", "graph", "content"):
         clients[name] = SignedClient(os.environ[f"{name.upper()}_URL"])
+    model.connect(SignedClient(os.environ["AGENT_URL"] + "/model", timeout=600))
     yield
     for c in clients.values():
         c.close()
@@ -123,11 +123,14 @@ def answer(history: list[dict], sources: list[dict]) -> Iterator[str]:
         yield event("done", {"citations": [], "model": None})
         return
     if not model.configured:
-        yield from degrade(sources, "CHAT_LLM_URL is not set")
+        yield from degrade(sources, "no language model is available")
         return
     think, text = ThinkFilter(), []
     try:
-        for piece in model.stream(build_messages(history, sources)):
+        for piece in model.stream(build_messages(history, sources), heartbeats=True):
+            if piece == "":                            # the model is busy or still reading: keep the stream alive
+                yield ":\n"                            # (a comment line inside the next event, valid in SSE)
+                continue
             out = think.feed(piece)
             if not text:
                 out = out.lstrip()

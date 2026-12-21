@@ -8,8 +8,9 @@ is the rules' plan, and says so (`source`).
 
 Built for a model on a CPU: model calls run one at a time on a single worker (jobs.py), identical requests share a
 job, a model answer is cached by everything the model saw, the prompt is short and asks for JSON without
-reasoning (PLANNER_THINK=false). Slow answers are available as jobs (submit, then poll), and the synchronous
-endpoint keeps its connection alive while it waits.
+reasoning. The model is reached through the agent service (AGENT_URL/model, with the `replan` role's
+prompt), so it shares one queue with chat and the agents. Slow answers are available as jobs (submit, then
+poll), and the synchronous endpoint keeps its connection alive while it waits.
 """
 from __future__ import annotations
 
@@ -32,17 +33,15 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 import planning
-from common.llm import ChatModel, ModelUnavailable, ThinkFilter
-from common.service_auth import require_caller
+from common.llm import AgentModel, ModelUnavailable, ThinkFilter
+from common.service_auth import SignedClient, require_caller
 from common.telemetry import create_app
 from jobs import Cache, Jobs, fingerprint
 
 log = logging.getLogger(__name__)
 
 pool = ConnectionPool(os.environ.get("DB_DSN", ""), open=False, kwargs={"row_factory": dict_row})
-model = ChatModel(os.environ.get("PLANNER_LLM_URL", ""), os.environ.get("PLANNER_MODEL", "qwen3:8b"),
-                  api_key=os.environ.get("PLANNER_LLM_API_KEY", "not-needed"), timeout=600.0,
-                  think=os.environ.get("PLANNER_THINK", "false").lower() == "true")
+model = AgentModel(role="replan")   # the model, through the agent service: one queue for every generation
 answers = Cache(256)                                    # model answers by fingerprint of what the model saw
 jobs = Jobs(errors=(psycopg.Error, HTTPException))      # one model call at a time: a CPU is fastest that way
 HEARTBEAT = 10.0                                        # seconds between keep-alive spaces of a waiting answer
@@ -58,6 +57,7 @@ Status = Literal["todo", "in_progress", "review", "done"]
 @asynccontextmanager
 async def lifespan(_app):
     pool.open(wait=True, timeout=30)
+    model.connect(SignedClient(os.environ["AGENT_URL"] + "/model", timeout=600))
     yield
     pool.close()
     model.close()
@@ -419,7 +419,7 @@ def ai_plan_now(handle: str, body: AiIn, generate: bool = True) -> dict | None:
     if not rules["tasks"]:
         return rules
     if not model.configured:
-        return rules | {"fallback": "no language model is configured (PLANNER_LLM_URL); this is the rules' plan"}
+        return rules | {"fallback": "no language model is available; this is the rules' plan"}
     meetings = {d["date"]: d["meeting_minutes"] / 60 for d in rules["days"]}
     messages = planning.prompt(rules["employee"], rules["tasks"], meetings, body.instruction, rules["start"])
     key = fingerprint(model.model, model.think, messages, rules["order"])

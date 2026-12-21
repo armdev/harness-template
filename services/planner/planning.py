@@ -218,11 +218,9 @@ def merge(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 # ------------------------------------------------------------------ model
+# What matters (incidents first, deadlines, ...) is the `replan` role's prompt (agents/roles/replan.yaml), which
+# the agent service puts in front of this. Here is only the answer's format, which read_answer() depends on.
 SYSTEM = (
-    "You plan the work of one employee in a bank's IT department. You get their open Jira tasks and their meeting "
-    "load. Decide the order in which they should work on the tasks so that what matters most gets done first: "
-    "production incidents and outages, security and regulatory deadlines, then work that unblocks colleagues, then "
-    "the rest. A task must come after the tasks it depends on. Follow the user's instruction when it is given. "
     "Answer with one JSON object and nothing else:\n"
     '{"order": ["KEY-1", "..."], "notes": {"KEY-1": "why it is here, one short sentence"}, '
     '"summary": "two or three sentences to the employee about the plan"}\n'
