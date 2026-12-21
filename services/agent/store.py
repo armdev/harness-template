@@ -18,17 +18,20 @@ def new_id() -> str:
 
 def conversation(pool: ConnectionPool, conversation_id: str) -> dict | None:
     with pool.connection() as conn:
-        return conn.execute("SELECT id::text, role, title, created_at, updated_at FROM agent.conversations "
+        return conn.execute("SELECT id::text, role, title, origin, created_at, updated_at FROM agent.conversations "
                             "WHERE id = %s", (conversation_id,)).fetchone()
 
 
-def conversations(pool: ConnectionPool, role: str | None, limit: int) -> list[dict]:
+def conversations(pool: ConnectionPool, role: str | None, limit: int, scheduled: bool | None = None) -> list[dict]:
+    """Newest first. scheduled: True = only those a schedule started, False = only the others, None = all."""
     with pool.connection() as conn:
         return conn.execute(
-            """SELECT c.id::text, c.role, c.title, c.created_at, c.updated_at,
+            """SELECT c.id::text, c.role, c.title, c.origin, c.created_at, c.updated_at,
                       (SELECT count(*) FROM agent.runs r WHERE r.conversation_id = c.id) AS runs
-                 FROM agent.conversations c WHERE %s::text IS NULL OR c.role = %s
-                ORDER BY c.updated_at DESC LIMIT %s""", (role, role, limit)).fetchall()
+                 FROM agent.conversations c
+                WHERE (%s::text IS NULL OR c.role = %s)
+                  AND (%s::boolean IS NULL OR COALESCE(c.origin LIKE 'schedule:%%', false) = %s)
+                ORDER BY c.updated_at DESC LIMIT %s""", (role, role, scheduled, scheduled, limit)).fetchall()
 
 
 def runs(pool: ConnectionPool, conversation_id: str) -> list[dict]:
@@ -46,14 +49,15 @@ def run(pool: ConnectionPool, run_id: str) -> dict | None:
                  FROM agent.runs WHERE id = %s""", (run_id,)).fetchone()
 
 
-def save(pool: ConnectionPool, conversation_id: str, role: str, user_input: str, record: dict) -> str:
+def save(pool: ConnectionPool, conversation_id: str, role: str, user_input: str, record: dict,
+         origin: str | None = None) -> str:
     """Store a finished run (creating its conversation on the first one); returns the run id."""
     run_id = new_id()
     with pool.connection() as conn:
         conn.execute(
-            """INSERT INTO agent.conversations (id, role, title) VALUES (%s, %s, %s)
+            """INSERT INTO agent.conversations (id, role, title, origin) VALUES (%s, %s, %s, %s)
                ON CONFLICT (id) DO UPDATE SET updated_at = now()""",
-            (conversation_id, role, " ".join(user_input.split())[:80]))
+            (conversation_id, role, " ".join(user_input.split())[:80], origin))
         conn.execute(
             """INSERT INTO agent.runs (id, conversation_id, role, input, answer, steps, source, model, seconds,
                                       status, pending) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -80,3 +84,32 @@ def finish(pool: ConnectionPool, run_id: str, ok: bool, result: str) -> None:
     with pool.connection() as conn:
         conn.execute("UPDATE agent.runs SET status = %s, decision = %s WHERE id = %s AND status = 'applying'",
                      ("approved" if ok else "failed", Jsonb({"approved": True, "ok": ok, "result": result}), run_id))
+
+
+# ------------------------------------------------------------------ schedules
+def schedule_state(pool: ConnectionPool) -> dict[str, dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("SELECT name, last_run_at, last_status, last_run_id::text, last_conversation_id::text "
+                            "FROM agent.schedules").fetchall()
+    return {r["name"]: r for r in rows}
+
+
+def claim_schedule(pool: ConnectionPool, name: str, seen_last_run_at) -> bool:
+    """Take this firing of the schedule: true for exactly one caller per `seen_last_run_at` (None = never ran)."""
+    with pool.connection() as conn:
+        if seen_last_run_at is None:
+            return conn.execute(
+                """INSERT INTO agent.schedules (name, last_run_at) VALUES (%s, now())
+                   ON CONFLICT (name) DO NOTHING""", (name,)).rowcount == 1
+        return conn.execute(
+            """UPDATE agent.schedules SET last_run_at = now(), last_status = 'running'
+                WHERE name = %s AND last_run_at = %s""", (name, seen_last_run_at)).rowcount == 1
+
+
+def finish_schedule(pool: ConnectionPool, name: str, status: str, run_id: str | None,
+                    conversation_id: str | None) -> None:
+    with pool.connection() as conn:
+        conn.execute(
+            """UPDATE agent.schedules SET last_status = %s, last_run_id = COALESCE(%s, last_run_id),
+                      last_conversation_id = COALESCE(%s, last_conversation_id) WHERE name = %s""",
+            (status, run_id, conversation_id, name))

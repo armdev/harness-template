@@ -35,7 +35,7 @@ def test_a_role_is_one_file_and_defaults_apply(tmp_path):
     role = found["helper"]
     assert problems == [] and role.max_steps == 4 and role.tools == ("search_posts",)
     assert role.card() == {"name": "helper", "title": "Helper", "description": "Helps.", "tools": ["search_posts"],
-                           "max_steps": 4, "examples": [], "allow_writes": False}
+                           "max_steps": 4, "examples": [], "allow_writes": False, "route": []}
     assert roles.unallowed_writes(role, {"search_posts"}) == ["search_posts"]
 
 

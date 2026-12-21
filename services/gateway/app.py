@@ -280,8 +280,11 @@ async def run_agent(body: Annotated[dict, Body(examples=[{"input": "Who is overl
 
 @app.get("/api/agents/conversations", summary="Recent conversations with agents, newest first")
 async def list_agent_conversations(role: str | None = Query(None, pattern=r"^[a-z][a-z0-9-]{1,40}$"),
+                                   scheduled: bool | None = Query(None, description="only (or never) those a "
+                                                                                    "schedule started"),
                                    limit: int = Query(20, ge=1, le=100)) -> Response:
-    return await forward("agent", "GET", "/conversations", params=given(role=role, limit=limit))
+    return await forward("agent", "GET", "/conversations", params=given(role=role, scheduled=scheduled,
+                                                                       limit=limit))
 
 
 @app.get("/api/agents/conversations/{conversation_id}", summary="A conversation with its runs, oldest first")
@@ -294,3 +297,23 @@ async def get_agent_conversation(conversation_id: UUID) -> Response:
                       "A run is decided once: a second decision answers 409.")
 async def decide_agent_run(body: Annotated[dict, Body(examples=[{"approve": True}])], run_id: UUID) -> Response:
     return await forward("agent", "POST", f"/runs/{run_id}/decision", json=body, timeout=30)
+
+
+@app.post("/api/agents/run", summary="Ask without choosing a role: the router picks one",
+          description="Like `POST /api/agents/{role}/run`, with one more event first: `route` (`role`, and `by`: "
+                      "`conversation` when the request continues one, `keywords` when a role's `route` words match "
+                      "most, `model` when the model chose, `default` otherwise).")
+async def run_routed_agent(body: Annotated[dict, Body(examples=[{"input": "Who is overloaded?"}])]) -> Response:
+    return await relay(clients["agent"], "POST", "/run", service="agent", json=body)
+
+
+@app.get("/api/agents/schedules", summary="Scheduled agents: what runs when, the last run and the next")
+async def list_agent_schedules() -> Response:
+    return await forward("agent", "GET", "/schedules")
+
+
+@app.post("/api/agents/schedules/{name}/run", summary="Run a scheduled agent now",
+          description="Runs it whether or not it is due or enabled, and answers when it is finished with the run "
+                      "(`answer`, `steps`, `run_id`, `conversation_id`, `status`). A scheduled run is read-only.")
+async def run_agent_schedule(name: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$")) -> Response:
+    return await relay(clients["agent"], "POST", f"/schedules/{name}/run", service="agent")

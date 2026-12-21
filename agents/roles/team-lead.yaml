@@ -8,6 +8,7 @@ prompt: |
   Be brief: a short summary, then at most six bullet points.
   When the user asks you to move or close a task, propose exactly that one change with reassign_task or
   set_task_status; the user approves it before anything changes.
+route: [overloaded, overload, workload, capacity, at risk, urgent, overdue, team]
 tools: [list_employees, list_tasks, get_plan, reassign_task, set_task_status]
 allow_writes: true
 max_steps: 5

@@ -8,6 +8,8 @@ Both are plain YAML in this folder, so adding an agent or a tool is adding text,
 agents/
   tools.yaml          the tool catalogue: every call an agent may make
   roles/<name>.yaml   one file per role
+  router.yaml         how a request without a role finds one
+  schedules.yaml      roles that run on their own, on a schedule
 ```
 
 ## Add a role
@@ -24,6 +26,7 @@ tools: [list_tasks, get_plan]    # names from tools.yaml; the role can call noth
 max_steps: 4                     # optional, 1-12 (default 4): every step is a model call
 max_tokens: 700                  # optional, 100-4000: the most tokens per model reply
 allow_writes: false              # optional: true lets the role propose tools that change data (you approve each)
+route: [release, go/no-go]       # optional: words or phrases that send a request to this role (the router)
 temperature: 0.2                 # optional
 examples:                        # optional: shown as one-click requests
   - Is release 5.4 ready?
@@ -101,9 +104,47 @@ Every run is stored. `done` (or the JSON answer) carries `run_id` and `conversat
 `conversation_id` with the next request and the role sees the last four turns of the conversation, including
 whether a proposed change was approved. A conversation belongs to one role.
 
+## The router
+
+`POST /api/agents/run` takes a request without a role and picks one, cheapest way first:
+
+1. the role of the conversation, when the request continues one;
+2. the role whose `route` words match the request most (whole words or phrases; a tie decides nothing);
+3. one short question to the model, when `ask_model: true` in `router.yaml` and a model answers;
+4. the `default` role of `router.yaml`.
+
+The first event of the run is `route`: the role and how it was picked (`by`: `conversation`, `keywords`, `model`
+or `default`). Keywords cost no model call, so give each role a few distinctive `route` words.
+
+## Schedules
+
+`schedules.yaml` lists roles that run on their own. The file is re-read when it changes.
+
+```yaml
+schedules:
+  - name: morning-overload
+    role: team-lead
+    input: Who is overloaded this week and what should we move?
+    daily: "08:30"               # once a day at or after this time (UTC)
+    weekdays: true               # optional: Monday to Friday only
+  - name: incident-watch
+    role: incident-commander
+    input: What are the open blockers and what do we know that helps?
+    every: 4h                    # or an interval: <number>m, h or d, at least 5m
+    enabled: false               # optional: listed and runnable by hand, never on its own
+```
+
+- Each run is a new stored conversation (`origin: schedule:<name>`), shown in the portal under Agents > Scheduled.
+- A scheduled run is **read-only**: it cannot propose changes, because nobody is there to approve them.
+- The last run is kept in the database and each firing is claimed there first, so a restart neither repeats a run
+  nor loses one. A daily run missed while the service was down runs when it is back, unless more than 12 hours late.
+- `POST /api/agents/schedules/<name>/run` runs one now. `AGENT_SCHEDULER=false` in `.env` stops automatic runs.
+
 ## Limits of this version
 
 - There are no user accounts yet, so conversations are not private: anyone who can reach the API can read them
   and decide a pending change.
 - A run proposes at most one change, and the run ends there; ask again to continue.
+- The router picks one role per request; it does not chain roles.
+- Schedule times are UTC, and a result is stored, not sent anywhere (no e-mail or chat message).
 - One generation at a time per service, so runs queue behind each other on a CPU.

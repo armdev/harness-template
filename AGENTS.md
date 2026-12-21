@@ -26,6 +26,8 @@ client ──HTTP──> gateway <───────────────�
   entry in `agents/tools.yaml` served by `services/mcp`. A new agent or tool is a file change, not a new service.
   A tool that changes data is marked `writes: true`; the model only proposes such a call and a person approves it
   (`POST /api/agents/runs/{id}/decision`). Never make a writing tool callable without that approval.
+  Routing is `route` words in the role file plus `agents/router.yaml`; background runs are `agents/schedules.yaml`
+  (read-only, claimed in the database so they fire once).
 - Service-to-service calls are signed (Ed25519, `common.service_auth`). A callee accepts only the callers
   listed in its `TRUSTED_CALLERS`. New call = `SignedClient` + callee's `TRUSTED_CALLERS` + key in `service-keys`.
 - Each service has its own database role (`<name>_svc`) and schema. Schema changes go only into `db/migrations`

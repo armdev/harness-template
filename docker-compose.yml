@@ -349,6 +349,7 @@ services:
       AGENT_MODEL: ${CHAT_MODEL:-qwen3:8b}
       AGENT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-not-needed}
       AGENT_THINK: ${CHAT_THINK:-false}
+      AGENT_SCHEDULER: ${AGENT_SCHEDULER:-true}               # run the scheduled agents (agents/schedules.yaml)
     extra_hosts: ["host.docker.internal:host-gateway"]     # a model served on this machine (e.g. a native Ollama)
     volumes:
       - { type: volume, source: service-keys, target: /run/keys/self, read_only: true, volume: { subpath: agent } }

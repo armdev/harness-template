@@ -1,0 +1,7 @@
+# The router (POST /api/agents/run) picks the role for a request, cheapest way first:
+#   1. the role of the conversation, when the request continues one;
+#   2. the role whose `route` keywords (in its role file) match the request most;
+#   3. one short question to the model, when `ask_model` is true and a model answers;
+#   4. `default`.
+default: researcher
+ask_model: true
