@@ -3,8 +3,14 @@
   POST /rpc  {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
              {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "...", "arguments": {...}}}
 
-The catalogue is data (agents/tools.yaml, re-read when the file changes): each tool is one read-only GET to the
-service that owns the data, signed as `mcp`. A call that cannot be made or that the service refuses comes back as
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/check", "params": {"name": "...", "arguments": {...}}}
+
+The catalogue is data (agents/tools.yaml, re-read when the file changes): each tool is one request to the service
+that owns the data, signed as `mcp`. Most tools read. A tool marked `writes` changes data: `tools/call` makes it
+only with `"confirm": true` (the agent service sends that after a person approved the change), and `tools/check`
+validates the arguments of any call without making it.
+
+A call that cannot be made or that the service refuses comes back as
 a tool result with `isError: true` and a message the model can act on; only a malformed request is a JSON-RPC error.
 """
 from __future__ import annotations
@@ -65,21 +71,32 @@ class Rpc(BaseModel):
     params: dict | None = None
 
 
-def call(name: str, arguments: object) -> dict:
-    """Run one tool. Always a tool result: {"content": [{"type": "text", "text": ...}], "isError": bool}."""
-    def result(text: str, error: bool = False) -> dict:
-        return {"content": [{"type": "text", "text": text}], "isError": error}
+def result(text: str, error: bool = False) -> dict:
+    return {"content": [{"type": "text", "text": text}], "isError": error}
 
+
+def checked(name: str, arguments: object) -> tuple[registry.Tool, dict] | dict:
+    """(tool, validated arguments), or the error as a tool result."""
     tool = tools().get(name)
     if tool is None:
         return result(f"no tool {name}; the tools are: {', '.join(tools())}", True)
     try:
-        args = registry.check(tool, arguments)
+        return tool, registry.check(tool, arguments)
     except registry.ToolError as e:
         return result(str(e), True)
-    path, params = registry.request(tool, args)
+
+
+def call(name: str, arguments: object, confirm: bool = False) -> dict:
+    """Run one tool. Always a tool result: {"content": [{"type": "text", "text": ...}], "isError": bool}."""
+    found = checked(name, arguments)
+    if isinstance(found, dict):
+        return found
+    tool, args = found
+    if tool.writes and not confirm:
+        return result(f"{name} changes data: it is made only after a person approved it", True)
+    path, params, body = registry.request(tool, args)
     try:
-        r = clients[tool.service].get(path, params=params)
+        r = clients[tool.service].request(tool.method, path, params=params, json=body)
     except httpx.HTTPError as e:
         log.warning("upstream %s unavailable: %s", tool.service, type(e).__name__)
         return result(f"the {tool.service} service is not available right now", True)
@@ -101,5 +118,13 @@ def rpc(req: Rpc, _caller: str = Depends(auth)) -> dict:
         params = req.params or {}
         if not isinstance(params.get("name"), str):
             return reply(error={"code": -32602, "message": "tools/call needs params.name"})
-        return reply(result=call(params["name"], params.get("arguments")))
+        return reply(result=call(params["name"], params.get("arguments"), params.get("confirm") is True))
+    if req.method == "tools/check":
+        params = req.params or {}
+        if not isinstance(params.get("name"), str):
+            return reply(error={"code": -32602, "message": "tools/check needs params.name"})
+        found = checked(params["name"], params.get("arguments"))
+        if isinstance(found, dict):
+            return reply(result=found)
+        return reply(result=result(json.dumps({"arguments": found[1], "writes": found[0].writes})))
     return reply(error={"code": -32601, "message": f"unknown method {req.method}"})

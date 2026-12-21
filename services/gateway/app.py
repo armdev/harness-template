@@ -6,6 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated, Literal
+from uuid import UUID
 
 import httpx
 from fastapi import Body, HTTPException, Path, Query, Response
@@ -180,6 +181,12 @@ async def set_task_status(body: Annotated[dict, Body(examples=[{"status": "done"
     return await forward("planner", "POST", f"/tasks/{key}/status", json=body)
 
 
+@app.post("/api/planner/tasks/{key}/assignee", summary="Give a task to another employee (null = unassigned)")
+async def set_task_assignee(body: Annotated[dict, Body(examples=[{"assignee": "anna.petrosyan"}])],
+                            key: str = Path(pattern=KEY)) -> Response:
+    return await forward("planner", "POST", f"/tasks/{key}/assignee", json=body)
+
+
 @app.post("/api/planner/meetings", summary="Add or update a meeting (by id); times on the office wall clock")
 async def upsert_meeting(body: Annotated[dict, Body(examples=[MEETING_EXAMPLE])]) -> Response:
     return await forward("planner", "POST", "/meetings", json=body)
@@ -262,7 +269,28 @@ async def list_agent_tools() -> Response:
           description="Streams server-sent events: `step` (a model call starts), `tool` (the tool it chose and the "
                       "arguments), `result` (what the tool returned), `answer`, `done` (`steps`, `tools`, `source`: "
                       "`model`, or `tools` when no model answered and the role's fixed tool calls were listed "
-                      "instead). With `\"stream\": false` the same run comes back as one JSON object.")
+                      "instead). With `\"stream\": false` the same run comes back as one JSON object. Every run is "
+                      "stored; `done` carries its `run_id` and `conversation_id`. Send `conversation_id` to continue "
+                      "a conversation: the role then sees its last turns. A role may propose a change to data "
+                      "(`approval` event, `pending` in `done`); nothing changes until the run is approved.")
 async def run_agent(body: Annotated[dict, Body(examples=[{"input": "Who is overloaded this week?"}])],
                     role: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$")) -> Response:
     return await relay(clients["agent"], "POST", f"/roles/{role}/run", service="agent", json=body)
+
+
+@app.get("/api/agents/conversations", summary="Recent conversations with agents, newest first")
+async def list_agent_conversations(role: str | None = Query(None, pattern=r"^[a-z][a-z0-9-]{1,40}$"),
+                                   limit: int = Query(20, ge=1, le=100)) -> Response:
+    return await forward("agent", "GET", "/conversations", params=given(role=role, limit=limit))
+
+
+@app.get("/api/agents/conversations/{conversation_id}", summary="A conversation with its runs, oldest first")
+async def get_agent_conversation(conversation_id: UUID) -> Response:
+    return await forward("agent", "GET", f"/conversations/{conversation_id}")
+
+
+@app.post("/api/agents/runs/{run_id}/decision", summary="Approve or reject the change a run proposed",
+          description="`{\"approve\": true}` makes the proposed call once and returns its result; `false` drops it. "
+                      "A run is decided once: a second decision answers 409.")
+async def decide_agent_run(body: Annotated[dict, Body(examples=[{"approve": True}])], run_id: UUID) -> Response:
+    return await forward("agent", "POST", f"/runs/{run_id}/decision", json=body, timeout=30)

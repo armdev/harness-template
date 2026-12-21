@@ -539,7 +539,7 @@ All variables have defaults in `docker-compose.yml` / `compose.harness.yml` and 
 | `DATA_DIR` | `/var/tmp/air-harness` | persistent data (postgres, kafka, neo4j, ollama) |
 | `GATEWAY_PORT` / `WEB_PORT` / `PROMETHEUS_PORT` / `OLLAMA_PORT` | 8080 / 8081 / 9090 / 11434 | host ports |
 | `POSTGRES_DB`, `POSTGRES_PASSWORD` | `air_harness`, `postgres-dev` | database |
-| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev` | service roles |
+| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD`, `AGENT_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev`, `agent-dev` | service roles |
 | `GRAPH_DB_PASSWORD`, `NEO4J_HEAP` | `graph-dev`, `512m` | Neo4j graph store |
 | `CHAT_LLM_URL`, `CHAT_MODEL`, `CHAT_LLM_API_KEY` | `http://ollama:11434/v1`, `qwen3:8b`, `not-needed` | Chat model, also used by the planner's AI re-plan (any OpenAI-compatible endpoint; set the URL empty for sources-only answers and rules-only plans) |
 | `CHAT_THINK` | `false` | `true` lets Qwen3-style models reason before answering (chat and planner); slow on a CPU |

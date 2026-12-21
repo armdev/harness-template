@@ -109,3 +109,69 @@ def test_parse_reply_is_lenient():
 def test_fill_placeholders():
     assert executor.fill("{input}", "a b") == "a b" and executor.fill("{last_word}", "for anna.p") == "anna.p"
     assert executor.fill(5, "x") == 5 and executor.fill("{last_word}", "") == ""
+
+
+WRITE = {"name": "set_task_status", "description": "Change status.", "writes": True, "inputSchema": {
+    "type": "object", "required": ["key", "status"],
+    "properties": {"key": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "done"]}}}}
+DESK = Role("task-desk", "Task desk", "d", "You change tasks.", ("search_posts", "set_task_status"), max_steps=3,
+            allow_writes=True, without_model=({"tool": "set_task_status",
+                                              "arguments": {"key": "{last_word}", "status": "done"}},))
+
+
+def checker(ok=True):
+    def check(name, args):
+        return (True, json.dumps({"arguments": args | {"checked": True}, "writes": True})) if ok else (
+            False, "argument key must match ^[A-Z]")
+    return check
+
+
+def test_a_writing_tool_is_proposed_never_called():
+    ask, _ = scripted({"tool": "set_task_status", "arguments": {"key": "PAY-1", "status": "done"}})
+    calls = []
+    events = list(executor.run(DESK, SCHEMAS + [WRITE], "close PAY-1", ask, tools(calls), None, checker()))
+    names, last = [e["event"] for e in events], {e["event"]: e["data"] for e in events}
+    assert names == ["step", "tool", "approval", "answer", "done"] and calls == []
+    pending = {"tool": "set_task_status", "arguments": {"key": "PAY-1", "status": "done", "checked": True}}
+    assert last["done"]["pending"] == pending and last["approval"]["arguments"] == pending["arguments"]
+    assert "Nothing has been changed yet" in last["answer"]["text"]
+
+
+def test_a_proposal_with_bad_arguments_goes_back_to_the_model():
+    ask, seen = scripted({"tool": "set_task_status", "arguments": {"key": "x", "status": "done"}}, {"answer": "Which?"})
+    events = list(executor.run(DESK, SCHEMAS + [WRITE], "close it", ask, tools([]), None, checker(ok=False)))
+    assert [e["event"] for e in events] == ["step", "tool", "result", "step", "answer", "done"]
+    assert "pending" not in events[-1]["data"] and "must match" in seen[1][-1]["content"]
+
+
+def test_without_check_write_a_writing_tool_is_refused():
+    ask, _ = scripted({"tool": "set_task_status", "arguments": {"key": "PAY-1", "status": "done"}}, {"answer": "no"})
+    calls = []
+    events = list(executor.run(DESK, SCHEMAS + [WRITE], "close PAY-1", ask, tools(calls)))
+    assert calls == [] and "pending" not in events[-1]["data"]
+
+
+def test_without_a_model_a_fixed_write_is_still_only_proposed():
+    ask, _ = scripted(ModelUnavailable("down"))
+    calls = []
+    events = list(executor.run(DESK, SCHEMAS + [WRITE], "Close PAY-105", ask, tools(calls), None, checker()))
+    assert [e["event"] for e in events] == ["step", "tool", "approval", "answer", "done"] and calls == []
+    assert events[-1]["data"]["pending"]["arguments"]["key"] == "PAY-105" and events[-1]["data"]["source"] == "tools"
+
+
+def test_the_prompt_marks_writing_tools_only_for_roles_that_have_them():
+    assert "set_task_status(key: string, status: todo|done) [changes data]" in executor.system_prompt(
+        DESK, SCHEMAS + [WRITE])
+    assert "proposes the change" in executor.system_prompt(DESK, SCHEMAS + [WRITE])
+    assert "changes data" not in executor.system_prompt(ROLE, SCHEMAS + [WRITE])
+
+
+def test_history_is_placed_before_the_request_and_notes_decisions():
+    rows = [{"input": f"q{i}", "answer": "a" * 2000, "status": "done"} for i in range(5)]
+    rows.append({"input": "close PAY-1", "answer": "Proposed change", "status": "approved"})
+    history = executor.history(rows)
+    assert len(history) == 2 * executor.HISTORY_TURNS and history[0]["content"] == "q2"
+    assert len(history[1]["content"]) == executor.ANSWER_CHARS and "approved this change" in history[-1]["content"]
+    ask, seen = scripted({"answer": "ok"})
+    list(executor.run(ROLE, SCHEMAS, "and now?", ask, tools([]), history))
+    assert [m["role"] for m in seen[0]][:3] == ["system", "user", "assistant"] and seen[0][-1]["content"] == "and now?"

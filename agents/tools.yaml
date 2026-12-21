@@ -1,10 +1,13 @@
-# The tool catalogue: what an agent may call. One entry = one read-only call to an internal service, made by the
-# mcp service (signed as `mcp`). Roles (agents/roles/*.yaml) pick from these by name.
+# The tool catalogue: what an agent may call. One entry = one call to an internal service, made by the mcp service
+# (signed as `mcp`). Roles (agents/roles/*.yaml) pick from these by name. Most tools read; a tool that changes data
+# is marked `writes: true` and is made only after a person approved the exact call.
 #
 #   service    the internal service that answers (mcp needs <SERVICE>_URL and a place in its TRUSTED_CALLERS)
 #   path       its path; {name} is filled from the argument of that name, everything else goes in the query string
 #   arguments  what the model may pass: type (string | integer | boolean | array), required, default, enum, pattern,
 #              max_length, minimum, maximum, items (enum of an array's strings). Anything else is refused.
+#   writes     true for a tool that changes data: then `method: POST`, and `body` lists the arguments sent as JSON.
+#              A role may use it only with `allow_writes: true`, and every call waits for a person's approval.
 #   result     what the model gets back, kept small because every token costs time on a CPU:
 #              list = the key holding the rows, fields = the columns kept, limit = the most rows;
 #              keep = top-level keys kept as they are; text = fields cut to that many characters.
@@ -83,3 +86,27 @@ tools:
       attendee: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "employee handle"}
       days: {type: integer, minimum: 1, maximum: 14, default: 5}
     result: {list: meetings, fields: [title, starts_at, ends_at, organizer, attendees], limit: 30}
+
+  - name: set_task_status
+    description: Change the status of a task (todo, in_progress, review, done). Changes data - a person approves it first.
+    service: planner
+    method: POST
+    writes: true
+    path: /tasks/{key}/status
+    body: [status]
+    arguments:
+      key: {type: string, required: true, pattern: "^[A-Z][A-Z0-9]{1,9}-[0-9]{1,6}$", description: "task key, e.g. PAY-101"}
+      status: {type: string, required: true, enum: [todo, in_progress, review, done]}
+    result: {keep: [key, title, status, assignee, bucket]}
+
+  - name: reassign_task
+    description: Give a task to another employee. Changes data - a person approves it first.
+    service: planner
+    method: POST
+    writes: true
+    path: /tasks/{key}/assignee
+    body: [assignee]
+    arguments:
+      key: {type: string, required: true, pattern: "^[A-Z][A-Z0-9]{1,9}-[0-9]{1,6}$", description: "task key, e.g. PAY-101"}
+      assignee: {type: string, required: true, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "handle of the new owner"}
+    result: {keep: [key, title, status, assignee, bucket]}

@@ -94,6 +94,7 @@ open http://localhost:8081/#/plan
 | `POST /api/planner/tasks` | добавить или обновить задачу: `key` (`PAY-101`), `title`, `description`, `severity`, `status`, `assignee`, `estimate_hours`, `due`, `depends_on`; 422 для неизвестного исполнителя или зависимости от самой себя |
 | `GET /api/planner/tasks?assignee=&severity=&status=&project=&q=&sort=&start=&limit=` | задачи с `score`, `bucket`, `reasons`, `blocked_by`, `blocks`. `status` — `open` или один статус; `severity` можно повторять; `sort` — `priority`, `due`, `severity`, `estimate` или `key` |
 | `GET /api/planner/tasks/{key}` · `POST /api/planner/tasks/{key}/status` | одна задача; перевести её в `todo`, `in_progress`, `review` или `done` |
+| `POST /api/planner/tasks/{key}/assignee` | передать задачу другому сотруднику (`{"assignee": "<handle>"}` или `null` — никому) |
 | `POST /api/planner/meetings` · `GET /api/planner/meetings?attendee=&start=&days=` | добавить или обновить встречу (`id`, `title`, `starts_at`, `ends_at`, `organizer`, `attendees`); список |
 | `GET /api/planner/plan/{handle}?start=&days=` | план по правилам: `order`, `tasks`, `days` (встречи и запланированные куски), `unscheduled`, `warnings`, `finishes`, `summary` |
 | `POST /api/planner/plan/{handle}/ai` | перепланирование моделью с проверкой правилами (выше). Ждёт ответа; пока модель работает, каждые 10 с отправляет пробел (допустимый пробел JSON), чтобы прокси не обрывали соединение |

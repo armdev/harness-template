@@ -130,8 +130,8 @@ flowchart LR
 | graph | knowledge graph of authors, posts and tags; related posts, tag neighbourhoods, tagged posts, overview | internal `:8000` | Neo4j (`Author`, `Post`, `Tag`; schema in `db/graph`) | gateway, chat, mcp |
 | chat | answers questions: search → graph → content → model, citing `[#id]`, streamed (SSE); sources only without a model | internal `:8000` | — (calls a model at `CHAT_LLM_URL`) | gateway |
 | planner | employees, Jira-style tasks, meetings; task priority with reasons, week plans around meetings, model re-plan checked by the rules, work graph ([details](08-planner.md)) | internal `:8000` | `planner.employees`, `tasks`, `meetings` (role `planner_svc`) | gateway, mcp |
-| agent | runs a role (`agents/roles/*.yaml`): the model picks tools step by step, then answers; streamed ([details](09-agents.md)) | internal `:8000` | — (role files; calls a model) | gateway |
-| mcp | the tools agents may use (`agents/tools.yaml`) over JSON-RPC in MCP's shape; each tool is one checked, read-only call | internal `:8000` | — (catalogue file) | agent |
+| agent | runs a role (`agents/roles/*.yaml`): the model picks tools step by step, then answers; streamed; stores conversations; changes to data wait for a person's approval ([details](09-agents.md)) | internal `:8000` | `agent.conversations`, `runs` (role `agent_svc`); role files | gateway |
+| mcp | the tools agents may use (`agents/tools.yaml`) over JSON-RPC in MCP's shape; each tool is one checked call, read-only unless confirmed | internal `:8000` | — (catalogue file) | agent |
 
 ### Cross-cutting decisions
 

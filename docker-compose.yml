@@ -7,7 +7,7 @@
 #                                 gateway -> planner -> LLM (re-plans a person's tasks),
 #                                 gateway -> agent -> mcp -> search, content, graph, planner (tools); agent -> LLM
 # Events (Kafka):                 content --content.post.created--> search, notify, graph
-# Data:                           postgres (content_svc, search_svc, notify_svc, planner_svc), neo4j (graph), kafka — under DATA_DIR
+# Data:                           postgres (content_svc, search_svc, notify_svc, planner_svc, agent_svc), neo4j (graph), kafka — under DATA_DIR
 
 name: air-harness
 
@@ -62,6 +62,7 @@ services:
       FLYWAY_PLACEHOLDERS_SEARCH_DB_PASSWORD: ${SEARCH_DB_PASSWORD:-search-dev}
       FLYWAY_PLACEHOLDERS_NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:-notify-dev}
       FLYWAY_PLACEHOLDERS_PLANNER_DB_PASSWORD: ${PLANNER_DB_PASSWORD:-planner-dev}
+      FLYWAY_PLACEHOLDERS_AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent-dev}
     volumes:
       - ./db/migrations:/flyway/sql:ro
     depends_on:
@@ -311,7 +312,7 @@ services:
       service-keys: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
 
-  mcp:                                      # the tools agents may use (agents/tools.yaml), JSON-RPC in MCP's shape
+  mcp:                                      # the tools agents may use (agents/tools.yaml), JSON-RPC; writes need a confirm
     <<: [*py, *internal]
     build: { context: ., dockerfile: services/mcp/Dockerfile }
     image: air-harness/mcp:${APP_TAG:-dev}
@@ -334,7 +335,7 @@ services:
       graph: { condition: service_healthy }
       planner: { condition: service_healthy }
 
-  agent:                                    # runs a role (agents/roles/*.yaml): model <-> tools step loop, streamed
+  agent:                                    # runs a role (agents/roles/*.yaml): model <-> tools loop; keeps conversations
     <<: [*py, *internal]
     build: { context: ., dockerfile: services/agent/Dockerfile }
     image: air-harness/agent:${APP_TAG:-dev}
@@ -343,6 +344,7 @@ services:
       SERVICE_NAME: agent
       TRUSTED_CALLERS: gateway
       MCP_URL: http://mcp:8000
+      DB_DSN: postgresql://agent_svc:${AGENT_DB_PASSWORD:-agent-dev}@postgres:5432/${POSTGRES_DB:-air_harness}
       AGENT_LLM_URL: ${CHAT_LLM_URL-http://ollama:11434/v1}   # the chat's model endpoint; empty = tools only
       AGENT_MODEL: ${CHAT_MODEL:-qwen3:8b}
       AGENT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-not-needed}
@@ -354,6 +356,7 @@ services:
       - ./agents:/agents:ro                 # roles are read on every request: add a file, the role is there
     depends_on:
       service-keys: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
       mcp: { condition: service_healthy }
 
   web:                                      # rag-web: the portal (browser client); forwards /api/* to the gateway, signed

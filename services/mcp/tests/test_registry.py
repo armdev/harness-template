@@ -37,6 +37,11 @@ def test_the_shipped_catalogue_loads_and_lists_as_mcp_tools(tools):
     ("tools: [{name: ok_tool, description: d, service: search, path: '/x/{id}', "
      "arguments: {id: {type: string, required: true}}}]", "pattern"),
     ("tools: [{name: ok_tool, description: d, service: search, path: /x, arguments: {a: {type: float}}}]", "type"),
+    ("tools: [{name: ok_tool, description: d, service: search, path: /x, method: POST}]", "writes"),
+    ("tools: [{name: ok_tool, description: d, service: search, path: /x, writes: true}]", "writes"),
+    ("tools: [{name: ok_tool, description: d, service: search, path: /x, method: DELETE, writes: true}]", "writes"),
+    ("tools: [{name: ok_tool, description: d, service: search, path: /x, body: [a], "
+     "arguments: {a: {type: string}}}]", "body"),
 ])
 def test_a_broken_catalogue_is_refused_with_the_reason(tmp_path, text, why):
     with pytest.raises(registry.CatalogueError, match=why):
@@ -71,8 +76,20 @@ def test_bad_arguments_are_refused(tools, tool, args, why):
 
 def test_request_puts_path_arguments_in_the_path_and_the_rest_in_the_query(tools):
     args = registry.check(tools["get_plan"], {"handle": "anna.petrosyan", "days": 3})
-    assert registry.request(tools["get_plan"], args) == ("/plan/anna.petrosyan", {"days": 3})
-    assert registry.request(tools["get_post"], {"id": 7}) == ("/posts/7", {})
+    assert registry.request(tools["get_plan"], args) == ("/plan/anna.petrosyan", {"days": 3}, None)
+    assert registry.request(tools["get_post"], {"id": 7}) == ("/posts/7", {}, None)
+
+
+def test_a_writing_tool_is_a_post_with_a_body_and_says_so(tools):
+    tool = tools["set_task_status"]
+    assert tool.writes and tool.method == "POST" and tool.schema()["writes"] is True
+    assert tools["search_posts"].schema()["writes"] is False
+    args = registry.check(tool, {"key": "PAY-101", "status": "done"})
+    assert registry.request(tool, args) == ("/tasks/PAY-101/status", {}, {"status": "done"})
+    with pytest.raises(registry.ToolError, match="must match"):
+        registry.check(tool, {"key": "PAY-101/../../employees", "status": "done"})
+    with pytest.raises(registry.ToolError, match="one of"):
+        registry.check(tools["set_task_status"], {"key": "PAY-101", "status": "deleted"})
 
 
 def test_shape_keeps_only_the_listed_fields_rows_and_text(tools):

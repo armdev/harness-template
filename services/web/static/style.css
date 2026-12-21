@@ -191,3 +191,15 @@ a.role .m { color: var(--muted); font-size: 13px; margin: 0; }
 .trace pre { margin: 6px 0 0; padding: 10px; background: var(--code); border-radius: 8px; font-size: 12px; white-space: pre-wrap; max-height: 260px; overflow: auto; }
 .trace .m { color: var(--muted); font-size: 13px; }
 .answer { border-left: 4px solid var(--accent); } .answer p { margin: 0 0 8px; } .answer ul { margin: 4px 0 8px; padding-left: 20px; }
+.turn .ask { font-weight: 700; margin: 0 0 8px; } .turn .ask::before { content: "› "; color: var(--accent); }
+.turn details.steps { margin-bottom: 8px; } .turn details.steps > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.turn details.steps .trace { margin-top: 8px; } .turn .bubble-text p { margin: 0 0 8px; } .turn .bubble-text ul { margin: 4px 0 8px; padding-left: 20px; }
+.turn.live { border-left: 4px solid var(--accent); }
+.proposal { display: grid; gap: 8px; margin: 10px 0; padding: 12px; border-radius: 10px; border: 1px solid var(--critical);
+            background: color-mix(in srgb, var(--critical) 8%, transparent); overflow-wrap: anywhere; }
+.proposal.approved { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.proposal.rejected { border-color: var(--line); background: none; }
+.proposal code { font-size: 12.5px; } .proposal .m { color: var(--muted); font-size: 12.5px; }
+.chip.warnchip { background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--critical); font-size: 11px; }
+.chip.tool.writes { outline: 1px solid var(--critical); } .chip.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.convs li { padding: 6px 0; } .convs .m { color: var(--muted); font-size: 12px; }

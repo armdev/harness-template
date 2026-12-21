@@ -95,7 +95,8 @@ one generation at a time and cached answers. Details: [Planner](docs/en/08-plann
 **Agents** are roles that work with tools. A role is one YAML file in `agents/roles/` (who the agent is, which tools
 it may use, how many steps it gets); the tools are a catalogue in `agents/tools.yaml`, served by `mcp` over JSON-RPC.
 One generic executor runs every role: the model picks a tool, reads the result, decides again, then answers, and
-the portal shows each step. Adding an agent is adding a file, with no rebuild or restart: see
+the portal shows each step. Agents remember the conversation, and a tool that changes data is only proposed: you
+approve or reject the exact change. Adding an agent is adding a file, with no rebuild or restart: see
 [`agents/README.md`](agents/README.md) and [Agents](docs/en/09-agents.md) ([по-русски](docs/ru/09-agents.md)).
 
 ### Only the application, without the harness
