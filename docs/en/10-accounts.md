@@ -92,7 +92,7 @@ The contract suite specifies the open mode and is meant to run against it.
 | Part | Files |
 |---|---|
 | service | `services/accounts/app.py` (login, users), `passwords.py` (scrypt, pure) |
-| tokens and the user between services | `libs/common/common/identity.py`, `service_auth.py` (the user is a signed line) |
+| tokens and the user between services | `libs/common/common/identity.py`, `service_auth.py` (the user is signed with the path) |
 | gateway | `services/gateway/app.py` (`authenticate`, `/api/auth/*`, `/api/users`), `auth.py` (who needs a login, pure) |
 | ownership | `services/agent/app.py` (`visible`), `store.py`; migrations `V12__accounts.sql`, `V13__agent_conversation_owner.sql` |
 | tests | `libs/common/tests/test_identity.py`, `services/accounts/tests`, `services/gateway/tests` (unit), `contract/test_accounts.py` (API) |

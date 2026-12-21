@@ -4,7 +4,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from common import identity
-from common.service_auth import AuthError, Verifier, canonical, sign
+from common.service_auth import AuthError, Verifier, for_user, sign
 
 KEY = Ed25519PrivateKey.generate()
 
@@ -63,4 +63,4 @@ def test_the_user_is_covered_by_the_request_signature():
     assert v.verify("GET", "/x", anonymous, b"", now) == "gateway"
     with pytest.raises(AuthError):                                       # a user added to an anonymous call
         v.verify("GET", "/x", anonymous | {"X-User": "boss", "X-User-Role": "admin"}, b"", now)
-    assert canonical("GET", "/x", "1", b"") == canonical("GET", "/x", "1", b"", "")
+    assert for_user("/x", "") == "/x" and for_user("/x", "anna:member") == "/x\nuser=anna:member"

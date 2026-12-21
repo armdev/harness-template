@@ -6,7 +6,7 @@ its TRUSTED_CALLERS, the caller's public key is in KEYS_DIR/public/<caller>.pem,
 the timestamp is within MAX_CLOCK_SKEW seconds.
 
 When the call is made for a signed-in person (common.identity.current), X-User and X-User-Role are sent too and
-their values are one more signed line, so a callee can trust the user its trusted caller names.
+their values are signed with the path (for_user), so a callee can trust the user its trusted caller names.
 
   client = SignedClient(os.environ["CONTENT_URL"])        # caller side; identity = SERVICE_NAME
   @app.get("/x", dependencies=[Depends(require_caller())]) # callee side
@@ -36,16 +36,20 @@ def keys_dir() -> Path:
     return Path(os.environ.get("KEYS_DIR", "/run/keys"))
 
 
-def canonical(method: str, target: str, timestamp: str, body: bytes, user: str = "") -> bytes:
-    """What is signed. `user` ("name:role") is a fifth line only when the call is made for a person."""
-    lines = [method.upper(), target, timestamp, hashlib.sha256(body).hexdigest()] + ([user] if user else [])
-    return "\n".join(lines).encode()
+def canonical(method: str, target: str, timestamp: str, body: bytes) -> bytes:
+    return "\n".join((method.upper(), target, timestamp, hashlib.sha256(body).hexdigest())).encode()
+
+
+def for_user(target: str, user: str) -> str:
+    """The signed target of a call made for a person: the path plus a line naming the user ("name:role").
+    Without a user it is the path alone, so anonymous calls are signed exactly as before."""
+    return f"{target}\nuser={user}" if user else target
 
 
 def sign(key: Ed25519PrivateKey, method: str, target: str, body: bytes, now: float | None = None,
          user: str = "") -> dict[str, str]:
     ts = str(int(time.time() if now is None else now))
-    sig = key.sign(canonical(method, target, ts, body, user))
+    sig = key.sign(canonical(method, for_user(target, user), ts, body))
     return {HEADER_TS: ts, HEADER_SIG: base64.b64encode(sig).decode()}
 
 
@@ -77,9 +81,9 @@ class Verifier:
         try:
             if abs((time.time() if now is None else now) - int(ts)) > self.max_skew:
                 raise AuthError(401, "timestamp outside the allowed clock skew")
-            user = f"{h[identity.HEADER_USER.lower()]}:{h.get(identity.HEADER_ROLE.lower(), '')}" if h.get(
-                identity.HEADER_USER.lower()) else ""
-            self._public_key(caller).verify(base64.b64decode(sig), canonical(method, target, ts, body, user))
+            if named := h.get(identity.HEADER_USER.lower()):     # the user is part of what was signed
+                target = for_user(target, f"{named}:{h.get(identity.HEADER_ROLE.lower(), '')}")
+            self._public_key(caller).verify(base64.b64decode(sig), canonical(method, target, ts, body))
         except AuthError:
             raise
         except (InvalidSignature, ValueError, OSError):

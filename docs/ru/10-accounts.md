@@ -92,7 +92,7 @@ curl -s -X POST $API/users -H "authorization: Bearer $TOKEN" -H 'content-type: a
 | Часть | Файлы |
 |---|---|
 | сервис | `services/accounts/app.py` (вход, пользователи), `passwords.py` (scrypt, чистые функции) |
-| токены и пользователь между сервисами | `libs/common/common/identity.py`, `service_auth.py` (пользователь — подписанная строка) |
+| токены и пользователь между сервисами | `libs/common/common/identity.py`, `service_auth.py` (пользователь подписан вместе с путём) |
 | gateway | `services/gateway/app.py` (`authenticate`, `/api/auth/*`, `/api/users`), `auth.py` (кому нужен вход, чистые функции) |
 | владение | `services/agent/app.py` (`visible`), `store.py`; миграции `V12__accounts.sql`, `V13__agent_conversation_owner.sql` |
 | тесты | `libs/common/tests/test_identity.py`, `services/accounts/tests`, `services/gateway/tests` (юнит), `contract/test_accounts.py` (API) |
