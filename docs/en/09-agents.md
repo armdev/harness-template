@@ -33,6 +33,9 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 | `team-lead` | who is overloaded, what is urgent or overdue, what to move | `list_employees`, `list_tasks`, `get_plan` |
 | `standup` | one person's stand-up note: today, next, blockers | `list_employees`, `get_plan`, `list_tasks`, `list_meetings` |
 | `incident-commander` | open blockers plus what the knowledge posts say that helps | `list_tasks`, `search_posts`, `get_post`, `get_plan` |
+| `task-desk` | changes one task on request (status or owner); you approve the change | `list_tasks`, `list_employees`, `set_task_status`, `reassign_task` |
+
+`team-lead` may also propose `reassign_task` and `set_task_status`.
 
 How to add a role or a tool, with every field: [`agents/README.md`](../../agents/README.md).
 
@@ -52,11 +55,32 @@ What keeps a run inside its role:
 - A repeated call (same tool, same arguments) is not made again.
 - Arguments are validated against the catalogue: unknown names, wrong types and values outside the pattern or
   range are refused. A value placed in a path is percent-encoded, so an argument cannot reach another endpoint.
-- Tools are read-only in this version.
+- A tool that changes data is never executed by the model (see below).
 - `mcp` accepts calls only from `agent`, and the services accept `mcp` by name (`TRUSTED_CALLERS`).
 
 **Without a model** (none configured, or it does not answer) a run makes the role's `without_model` tool calls
 and returns their results as the answer, with `source: "tools"`.
+
+## Memory
+
+Every run is stored in Postgres (schema `agent`, role `agent_svc`, migration `V10__agent_memory.sql`). A run's
+`done` event carries `run_id` and `conversation_id`. Send that `conversation_id` with the next request and the
+role gets the last four turns as history (answers cut to 800 characters), including whether a proposed change was
+approved or rejected. A conversation belongs to one role.
+
+## Changes need your approval
+
+Two tools change data: `set_task_status` and `reassign_task`. A role may use them only with `allow_writes: true`.
+
+1. The model calls the tool. The executor checks the arguments with `mcp` (`tools/check`) and does **not** make
+   the call. The run ends with an `approval` event and `pending: {tool, arguments}`; the run is stored as
+   `awaiting_approval`.
+2. A person decides with `POST /api/agents/runs/{run_id}/decision`. With `{"approve": true}` the agent makes the
+   call through `mcp` with a confirmation and stores the result; with `false` nothing happens.
+3. A run is decided once (one guarded `UPDATE`), so a change cannot be applied twice; a second decision gets 409.
+
+`mcp` enforces this too: it refuses a writing tool without the confirmation. The reason for the rule: the model
+reads posts and task texts that anyone can write, so it can be talked into things. It may propose; a person acts.
 
 ## API (gateway)
 
@@ -64,7 +88,10 @@ and returns their results as the answer, with `source: "tools"`.
 |---|---|
 | `GET /api/agents` | the roles (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `problems` (role files that could not be used, with the reason), and the `model` |
 | `GET /api/agents/tools` | the tool catalogue: `name`, `description`, `inputSchema` (JSON schema of the arguments) |
-| `POST /api/agents/{role}/run` | body `{"input": "...", "stream": true}`. Streams server-sent events; with `"stream": false` returns one JSON object `{role, answer, steps, source, model, seconds}` |
+| `POST /api/agents/{role}/run` | body `{"input": "...", "stream": true, "conversation_id": "<optional>"}`. Streams server-sent events; with `"stream": false` returns one JSON object `{role, answer, steps, source, model, seconds, run_id, conversation_id, pending?}` |
+| `GET /api/agents/conversations?role=&limit=` | recent conversations, newest first, with the number of runs |
+| `GET /api/agents/conversations/{id}` | a conversation with its runs, oldest first (`input`, `answer`, `steps`, `status`, `pending`, `decision`) |
+| `POST /api/agents/runs/{run_id}/decision` | `{"approve": true}` applies the proposed change once and returns its `result`; `false` rejects it. 409 when the run has nothing waiting |
 
 Events of a streamed run, in order:
 
@@ -73,8 +100,9 @@ Events of a streamed run, in order:
 | `step` | `{n, of}`: a model call starts |
 | `tool` | `{n, name, arguments}`: the tool the model chose |
 | `result` | `{n, name, ok, text}`: what the tool returned (cut to 1500 characters) |
+| `approval` | `{n, name, arguments}`: a change the role proposes; nothing is changed yet |
 | `answer` | `{text}` |
-| `done` | `{role, steps, tools, source, model, seconds, note?}`; `source` is `model` or `tools` |
+| `done` | `{role, steps, tools, source, model, seconds, run_id, conversation_id, note?, pending?}`; `source` is `model` or `tools` |
 
 A comment line (`: keep-alive`) is sent every 10 s while the model works, so proxies on the way do not time out.
 
@@ -95,13 +123,14 @@ Every step is a model call, so a run takes about `steps × one answer`. Keep `ma
 | Part | Files |
 |---|---|
 | roles and tools | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/README.md` |
-| executor | `services/agent/app.py` (API, streaming), `executor.py` (the step loop, pure), `roles.py` (role files) |
+| executor | `services/agent/app.py` (API, streaming), `executor.py` (the step loop, pure), `roles.py` (role files), `store.py` (conversations and runs) |
 | tools | `services/mcp/app.py` (JSON-RPC), `registry.py` (catalogue, argument checks, result shaping, pure) |
-| tests | `services/agent/tests`, `services/mcp/tests` (unit, `make test`), `contract/test_agents.py` (API) |
+| tests | `services/agent/tests`, `services/mcp/tests` (unit, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py` (API) |
 | wiring | compose `agent` (trusts `gateway`) and `mcp` (trusts `agent`); `mcp` is a trusted caller of search, content, graph and planner; gateway routes `/api/agents*`; Prometheus jobs and alerts |
 | portal | `services/web/static/app.js`: `pageAgents` (roles, run with live steps, answer) |
 
-Not in this version: tools that change data, memory between runs, a router that picks the role, background
-agents. Chat and the planner's re-plan still run on their own fixed pipelines.
+Not in this version: user accounts (so conversations are not private, and anyone who can reach the API can
+decide a pending change), a router that picks the role, background agents. Chat and the planner's re-plan still
+run on their own fixed pipelines.
 
 Back to the [documentation index](../README.md) · previous: [Planner](08-planner.md)

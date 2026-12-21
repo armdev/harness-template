@@ -13,7 +13,7 @@ import yaml
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 FIELDS = {"name", "title", "description", "prompt", "tools", "max_steps", "max_tokens", "temperature", "examples",
-          "without_model"}
+          "without_model", "allow_writes"}
 
 
 class RoleError(ValueError):
@@ -32,11 +32,12 @@ class Role:
     temperature: float = 0.2
     examples: tuple[str, ...] = ()
     without_model: tuple[dict, ...] = field(default_factory=tuple)
+    allow_writes: bool = False             # may propose calls of tools that change data (a person approves each)
 
     def card(self) -> dict:
         """What a client shows before a run."""
         return {"name": self.name, "title": self.title, "description": self.description, "tools": list(self.tools),
-                "max_steps": self.max_steps, "examples": list(self.examples)}
+                "max_steps": self.max_steps, "examples": list(self.examples), "allow_writes": self.allow_writes}
 
 
 def parse(path: Path) -> Role:
@@ -65,9 +66,11 @@ def parse(path: Path) -> Role:
     plan = raw.get("without_model", [])
     if not isinstance(plan, list) or not all(isinstance(s, dict) and s.get("tool") in tools for s in plan):
         raise RoleError(f"{path.name}: without_model is a list of {{tool, arguments}} using the role's own tools")
+    if not isinstance(raw.get("allow_writes", False), bool):
+        raise RoleError(f"{path.name}: allow_writes is true or false")
     return Role(name, raw["title"].strip(), " ".join(raw["description"].split()), raw["prompt"].strip(),
                 tuple(tools), steps, tokens, float(raw.get("temperature", 0.2)),
-                tuple(str(e) for e in raw.get("examples", [])), tuple(plan))
+                tuple(str(e) for e in raw.get("examples", [])), tuple(plan), raw.get("allow_writes", False))
 
 
 def load(directory: Path) -> tuple[dict[str, Role], list[str]]:
@@ -85,3 +88,8 @@ def load(directory: Path) -> tuple[dict[str, Role], list[str]]:
 
 def missing_tools(role: Role, catalogue: set[str]) -> list[str]:
     return [t for t in role.tools if t not in catalogue]
+
+
+def unallowed_writes(role: Role, writing: set[str]) -> list[str]:
+    """Tools of the role that change data although the role does not say `allow_writes: true`."""
+    return [] if role.allow_writes else [t for t in role.tools if t in writing]

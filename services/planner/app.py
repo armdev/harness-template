@@ -105,6 +105,10 @@ class StatusIn(BaseModel):
     status: Status
 
 
+class AssigneeIn(BaseModel):
+    assignee: str | None = Field(pattern=HANDLE, description="employee handle; null = unassigned")
+
+
 class MeetingIn(BaseModel):
     id: str = Field(pattern=HANDLE)
     title: str = Field(min_length=1, max_length=200)
@@ -269,6 +273,20 @@ def set_status(body: StatusIn, key: str = Path(pattern=planning.KEY_RE.pattern),
     with pool.connection() as conn:
         if conn.execute("UPDATE planner.tasks SET status = %s, updated_at = now() WHERE key = %s",
                         (body.status, key)).rowcount == 0:
+            raise HTTPException(status_code=404, detail=f"no task {key}")
+    return task(key)
+
+
+@app.post("/tasks/{key}/assignee")
+def set_assignee(body: AssigneeIn, key: str = Path(pattern=planning.KEY_RE.pattern),
+                 _caller: str = Depends(auth)) -> dict:
+    """Give the task to someone else (or to no one)."""
+    with pool.connection() as conn:
+        if body.assignee is not None and not conn.execute(
+                "SELECT 1 FROM planner.employees WHERE handle = %s", (body.assignee,)).fetchone():
+            raise HTTPException(status_code=422, detail=f"unknown assignee {body.assignee}")
+        if conn.execute("UPDATE planner.tasks SET assignee = %s, updated_at = now() WHERE key = %s",
+                        (body.assignee, key)).rowcount == 0:
             raise HTTPException(status_code=404, detail=f"no task {key}")
     return task(key)
 

@@ -94,6 +94,7 @@ draws it with the same force-directed graph as the knowledge graph. This graph i
 | `POST /api/planner/tasks` | add or update a task: `key` (`PAY-101`), `title`, `description`, `severity`, `status`, `assignee`, `estimate_hours`, `due`, `depends_on`; 422 for an unknown assignee or a self-dependency |
 | `GET /api/planner/tasks?assignee=&severity=&status=&project=&q=&sort=&start=&limit=` | tasks with `score`, `bucket`, `reasons`, `blocked_by`, `blocks`. `status` is `open` or a single status; `severity` may repeat; `sort` is `priority`, `due`, `severity`, `estimate` or `key` |
 | `GET /api/planner/tasks/{key}` · `POST /api/planner/tasks/{key}/status` | one task; move it to `todo`, `in_progress`, `review` or `done` |
+| `POST /api/planner/tasks/{key}/assignee` | give the task to another employee (`{"assignee": "<handle>"}`, or `null` for no one) |
 | `POST /api/planner/meetings` · `GET /api/planner/meetings?attendee=&start=&days=` | add or update a meeting (`id`, `title`, `starts_at`, `ends_at`, `organizer`, `attendees`); list them |
 | `GET /api/planner/plan/{handle}?start=&days=` | the rules' plan: `order`, `tasks`, `days` (meetings and scheduled items), `unscheduled`, `warnings`, `finishes`, `summary` |
 | `POST /api/planner/plan/{handle}/ai` | the model's re-plan, checked by the rules (above). Waits for the answer; while the model works it sends a space every 10 s (valid JSON whitespace), so proxies do not time out |

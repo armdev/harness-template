@@ -6,11 +6,15 @@ prompt: |
   the user what needs attention: who has more work than fits in the week, which tasks are urgent or overdue, what
   blocks other people's work. Recommend concrete moves (who could take which task) and name tasks by their key.
   Be brief: a short summary, then at most six bullet points.
-tools: [list_employees, list_tasks, get_plan]
+  When the user asks you to move or close a task, propose exactly that one change with reassign_task or
+  set_task_status; the user approves it before anything changes.
+tools: [list_employees, list_tasks, get_plan, reassign_task, set_task_status]
+allow_writes: true
 max_steps: 5
 examples:
   - Who is overloaded this week and what should we move?
   - Which blockers and critical tasks are at risk?
+  - Give PAY-105 to davit.hakobyan
 without_model:
   - {tool: list_employees, arguments: {}}
   - {tool: list_tasks, arguments: {severity: [blocker, critical], limit: 10}}

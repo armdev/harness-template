@@ -544,7 +544,7 @@ pull request и `HEAD~1` для push.
 | `DATA_DIR` | `/var/tmp/air-harness` | постоянные данные (postgres, kafka, ollama) |
 | `GATEWAY_PORT` / `WEB_PORT` / `PROMETHEUS_PORT` / `OLLAMA_PORT` | 8080 / 8081 / 9090 / 11434 | порты на хосте |
 | `POSTGRES_DB`, `POSTGRES_PASSWORD` | `air_harness`, `postgres-dev` | база данных |
-| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev` | роли сервисов |
+| `CONTENT_DB_PASSWORD`, `SEARCH_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `PLANNER_DB_PASSWORD`, `AGENT_DB_PASSWORD` | `content-dev`, `search-dev`, `notify-dev`, `planner-dev`, `agent-dev` | роли сервисов |
 | `GRAPH_DB_PASSWORD`, `NEO4J_HEAP` | `graph-dev`, `512m` | хранилище графа Neo4j |
 | `CHAT_LLM_URL`, `CHAT_MODEL`, `CHAT_LLM_API_KEY` | `http://ollama:11434/v1`, `qwen3:8b`, `not-needed` | модель чата, её же использует перепланирование с ИИ (любой OpenAI-совместимый эндпоинт; пустой URL — ответы только списком источников и планы только по правилам) |
 | `CHAT_THINK` | `false` | `true` — модели в стиле Qwen3 рассуждают перед ответом (чат и планировщик); на CPU медленно |

@@ -1,7 +1,9 @@
 """The tool catalogue (agents/tools.yaml): reading it, checking a call's arguments, turning the call into one HTTP
 request, and shrinking the answer to what a model needs. Pure functions, no I/O besides reading the file.
 
-A tool is data, not code: adding one is adding an entry to the file. Arguments are checked strictly (a model, or
+A tool is data, not code: adding one is adding an entry to the file. Most tools read (GET). A tool that changes
+data says so (`writes: true`, `method: POST`) and is only ever called with an explicit confirmation, which the agent
+service gives after a person approved the change. Arguments are checked strictly (a model, or
 whoever steers it, chooses them): unknown names are refused, values must fit their type, pattern and range, and a
 value placed in the path is percent-encoded, so an argument can never reach another endpoint.
 """
@@ -35,6 +37,9 @@ class Tool:
     path: str
     arguments: dict[str, dict] = field(default_factory=dict)
     result: dict = field(default_factory=dict)
+    method: str = "GET"
+    writes: bool = False
+    body: tuple[str, ...] = ()               # arguments sent as the JSON body (POST); the rest go in the query
 
     def schema(self) -> dict:
         """The tool as MCP lists it: name, description, JSON schema of its arguments."""
@@ -51,7 +56,7 @@ class Tool:
             props[name] = p
             if spec.get("required"):
                 required.append(name)
-        return {"name": self.name, "description": self.description,
+        return {"name": self.name, "description": self.description, "writes": self.writes,
                 "inputSchema": {"type": "object", "properties": props, "required": required,
                                 "additionalProperties": False}}
 
@@ -92,8 +97,15 @@ def load(path: Path, services: set[str]) -> dict[str, Tool]:
                                      "argument")
             if spec["type"] == "string" and "pattern" not in spec:
                 raise CatalogueError(f"{where}: path argument {name} needs a pattern")
+        method, writes, body = str(e.get("method", "GET")).upper(), bool(e.get("writes", False)), e.get("body") or []
+        if method not in ("GET", "POST") or (method == "POST") != writes:
+            raise CatalogueError(f"{where}: a tool is a GET, or a POST marked `writes: true` (and nothing else)")
+        if not isinstance(body, list) or any(b not in args or b in PLACEHOLDER.findall(path_) for b in body):
+            raise CatalogueError(f"{where}: body lists arguments (not path ones) to send as JSON")
+        if body and not writes:
+            raise CatalogueError(f"{where}: only a writing tool has a body")
         tools[e["name"]] = Tool(e["name"], " ".join(str(e["description"]).split()), e["service"], path_, args,
-                                e.get("result") or {})
+                                e.get("result") or {}, method, writes, tuple(body))
     return tools
 
 
@@ -139,11 +151,13 @@ def check_value(name: str, spec: dict, value: object) -> object:
     return value
 
 
-def request(tool: Tool, args: dict) -> tuple[str, dict]:
-    """(path, query parameters) of the GET that answers the call; path values are percent-encoded."""
+def request(tool: Tool, args: dict) -> tuple[str, dict, dict | None]:
+    """(path, query parameters, JSON body or None) of the request that answers the call; path values are
+    percent-encoded."""
     in_path = set(PLACEHOLDER.findall(tool.path))
     path = PLACEHOLDER.sub(lambda m: quote(str(args[m.group(1)]), safe=""), tool.path)
-    return path, {k: v for k, v in args.items() if k not in in_path}
+    params = {k: v for k, v in args.items() if k not in in_path and k not in tool.body}
+    return path, params, ({k: args.get(k) for k in tool.body} if tool.writes else None)
 
 
 def shape(tool: Tool, data: object) -> object:

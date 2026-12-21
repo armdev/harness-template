@@ -12,9 +12,10 @@ client ──HTTP──> gateway <───────────────�
                     ├─signed─> chat ──signed──> search, graph, content (retrieval) ──> LLM (OpenAI-compatible)
                     ├─signed─> planner (employees, tasks, meetings; week plans) ──> LLM (re-plan)
                     └─signed─> agent (roles: agents/roles/*.yaml) ──> LLM; ──signed──> mcp (tools: agents/tools.yaml)
-                                                        mcp ──signed──> search, content, graph, planner (read-only)
-        content, search, notify, planner ─ postgres: one role and schema each (content_svc/content, search_svc/search,
-                                  notify_svc/notify, planner_svc/planner)
+                                                        mcp ──signed──> search, content, graph, planner (reads; a write
+                                                        only after a person approved it)
+        content, search, notify, planner, agent ─ postgres: one role and schema each (content_svc/content, search_svc/search,
+                                  notify_svc/notify, planner_svc/planner, agent_svc/agent)
         graph ─ neo4j: (:Author)-[:WROTE]->(:Post)-[:TAGGED]->(:Tag); its schema in db/graph (graph-init)
 ```
 
@@ -23,6 +24,8 @@ client ──HTTP──> gateway <───────────────�
 - A language model is an external endpoint, called only through `common.llm` (never a raw HTTP client in a service).
 - An agent is a role file (`agents/roles/<name>.yaml`) on the generic executor in `services/agent`; a tool is an
   entry in `agents/tools.yaml` served by `services/mcp`. A new agent or tool is a file change, not a new service.
+  A tool that changes data is marked `writes: true`; the model only proposes such a call and a person approves it
+  (`POST /api/agents/runs/{id}/decision`). Never make a writing tool callable without that approval.
 - Service-to-service calls are signed (Ed25519, `common.service_auth`). A callee accepts only the callers
   listed in its `TRUSTED_CALLERS`. New call = `SignedClient` + callee's `TRUSTED_CALLERS` + key in `service-keys`.
 - Each service has its own database role (`<name>_svc`) and schema. Schema changes go only into `db/migrations`

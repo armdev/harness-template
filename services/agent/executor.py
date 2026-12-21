@@ -8,9 +8,16 @@ run() yields events for the caller to stream:
   step    {"n": 1, "of": 5}                              a model call starts
   tool    {"n": 1, "name": "...", "arguments": {...}}    the model chose a tool
   result  {"n": 1, "name": "...", "ok": true, "text": "..."}   what the tool returned (cut for display)
+  approval {"n": 2, "name": "...", "arguments": {...}}   a change the role proposes: nothing is changed yet
   answer  {"text": "..."}                                the final answer
-  done    {"steps": 2, "tools": ["..."], "source": "model" | "tools", "note": "..."}
+  done    {"steps": 2, "tools": ["..."], "source": "model" | "tools", "note": "...", "pending": {...}}
 `source: tools` means no model answered: the role's `without_model` calls were made and their results listed.
+
+A tool that changes data (`writes` in the catalogue) is never called here. Its arguments are checked, the run ends
+with an `approval` event and `pending` in `done`, and the caller applies it only after a person said yes. The model
+reads posts and task texts that anyone can write, so it may propose a change but never makes one.
+
+`history`: earlier turns of the conversation, as chat messages, placed before the new request.
 """
 from __future__ import annotations
 
@@ -22,6 +29,8 @@ from roles import Role
 
 MODEL_CHARS = 3000        # of one tool result shown to the model: on a CPU every prompt token costs time
 DISPLAY_CHARS = 1500      # of one tool result in a `result` event
+HISTORY_TURNS = 4         # earlier runs of the conversation the model sees
+ANSWER_CHARS = 800        # of each earlier answer
 
 PROTOCOL = """
 You work in steps. In each step reply with ONE JSON object and nothing else:
@@ -42,12 +51,19 @@ def describe(schema: dict) -> str:
         kind = "|".join(map(str, p["enum"])) if "enum" in p else (
             "list of " + "|".join(p["items"]["enum"]) if p["type"] == "array" else p["type"])
         args.append(f"{name}{'' if name in required else '?'}: {kind}")
-    return f"- {schema['name']}({', '.join(args)}) - {schema['description']}"
+    mark = " [changes data]" if schema.get("writes") else ""
+    return f"- {schema['name']}({', '.join(args)}){mark} - {schema['description']}"
+
+
+WRITES = """
+A tool marked [changes data] is not executed by you: calling it proposes the change to the user, who approves or
+rejects it, and ends your turn. Propose a change only when the user asked for one."""
 
 
 def system_prompt(role: Role, schemas: list[dict]) -> str:
     mine = [s for s in schemas if s["name"] in role.tools]
-    return role.prompt + "\n" + PROTOCOL % (role.max_steps, "\n".join(describe(s) for s in mine))
+    text = role.prompt + "\n" + PROTOCOL % (role.max_steps, "\n".join(describe(s) for s in mine))
+    return text + WRITES if any(s.get("writes") for s in mine) else text
 
 
 def parse_reply(text: str) -> tuple[str, str, dict]:
@@ -76,12 +92,27 @@ def fill(value: object, user_input: str) -> object:
     return value
 
 
+Check = Callable[[str, dict], tuple[bool, str]]
+
+
+def no_writes(_name: str, _args: dict) -> tuple[bool, str]:
+    return False, "this tool changes data and cannot be used here"
+
+
+def proposal(name: str, args: dict) -> str:
+    return (f"Proposed change: {name} {json.dumps(args, ensure_ascii=False)}. Nothing has been changed yet: "
+            "it is applied only after you approve it.")
+
+
 def run(role: Role, schemas: list[dict], user_input: str, ask: Callable[[list[dict]], str],
-        call_tool: Callable[[str, dict], tuple[bool, str]]) -> Iterator[dict]:
+        call_tool: Callable[[str, dict], tuple[bool, str]], history: list[dict] | None = None,
+        check_write: Check = no_writes) -> Iterator[dict]:
     def event(kind: str, /, **data) -> dict:
         return {"event": kind, "data": data}
 
-    messages = [{"role": "system", "content": system_prompt(role, schemas)}, {"role": "user", "content": user_input}]
+    writing = {s["name"] for s in schemas if s.get("writes")}
+    messages = [{"role": "system", "content": system_prompt(role, schemas)}, *(history or []),
+                {"role": "user", "content": user_input}]
     used: list[str] = []
     seen: dict[str, str] = {}
     results: list[tuple[str, str]] = []
@@ -91,7 +122,7 @@ def run(role: Role, schemas: list[dict], user_input: str, ask: Callable[[list[di
             kind, name, args = parse_reply(ask(messages))
         except ModelUnavailable:
             if n == 1:
-                yield from without_model(role, user_input, call_tool)
+                yield from without_model(role, user_input, call_tool, writing, check_write)
             else:
                 yield event("answer", text=listing("The language model stopped answering; so far the tools "
                                                    "returned:", results))
@@ -107,6 +138,14 @@ def run(role: Role, schemas: list[dict], user_input: str, ask: Callable[[list[di
             ok, text = False, f"{name} is not one of your tools; yours are: {', '.join(role.tools)}"
         elif key in seen:
             ok, text = False, "you already made this call; use its result above, or answer"
+        elif name in writing:
+            ok, text = check_write(name, args)
+            if ok:
+                clean = json.loads(text)["arguments"]
+                yield event("approval", n=n, name=name, arguments=clean)
+                yield event("answer", text=proposal(name, clean))
+                yield event("done", steps=n, tools=used, source="model", pending={"tool": name, "arguments": clean})
+                return
         else:
             ok, text = call_tool(name, args)
             seen[key] = text
@@ -128,13 +167,26 @@ def run(role: Role, schemas: list[dict], user_input: str, ask: Callable[[list[di
     yield event("done", steps=role.max_steps, tools=used, source="model", note="step limit reached")
 
 
-def without_model(role: Role, user_input: str, call_tool: Callable[[str, dict], tuple[bool, str]]) -> Iterator[dict]:
-    """No model: make the role's fixed calls and list what they returned."""
+def without_model(role: Role, user_input: str, call_tool: Callable[[str, dict], tuple[bool, str]],
+                  writing: set[str] = frozenset(), check_write: Check = no_writes) -> Iterator[dict]:
+    """No model: make the role's fixed calls and list what they returned. A fixed call that changes data is
+    proposed for approval like any other."""
     used, results = [], []
     for n, step in enumerate(role.without_model, 1):
         args = {k: fill(v, user_input) for k, v in (step.get("arguments") or {}).items()}
         yield {"event": "tool", "data": {"n": n, "name": step["tool"], "arguments": args}}
-        ok, text = call_tool(step["tool"], args)
+        if step["tool"] in writing:
+            ok, text = check_write(step["tool"], args)
+            if ok:
+                clean = json.loads(text)["arguments"]
+                yield {"event": "approval", "data": {"n": n, "name": step["tool"], "arguments": clean}}
+                yield {"event": "answer", "data": {"text": proposal(step["tool"], clean)}}
+                yield {"event": "done", "data": {"steps": 0, "tools": used, "source": "tools",
+                                                 "note": "no language model is configured or reachable",
+                                                 "pending": {"tool": step["tool"], "arguments": clean}}}
+                return
+        else:
+            ok, text = call_tool(step["tool"], args)
         yield {"event": "result", "data": {"n": n, "name": step["tool"], "ok": ok, "text": cut(text, DISPLAY_CHARS)}}
         used.append(step["tool"])
         results.append((step["tool"], text))
@@ -152,3 +204,20 @@ def listing(head: str, results: list[tuple[str, str]]) -> str:
 
 def cut(text: str, chars: int) -> str:
     return text if len(text) <= chars else text[:chars] + "…"
+
+
+def history(rows: list[dict]) -> list[dict]:
+    """Earlier runs as chat messages for the model: the last HISTORY_TURNS, answers cut, decisions noted."""
+    out = []
+    for r in rows[-HISTORY_TURNS:]:
+        answer = r["answer"][:ANSWER_CHARS]
+        if r["status"] == "approved":
+            answer += "\n(The user approved this change and it was applied.)"
+        elif r["status"] == "rejected":
+            answer += "\n(The user rejected this change; nothing was changed.)"
+        elif r["status"] == "failed":
+            answer += "\n(The user approved this change, but applying it failed.)"
+        elif r["status"] == "awaiting_approval":
+            answer += "\n(The user has not decided on this change yet.)"
+        out += [{"role": "user", "content": r["input"]}, {"role": "assistant", "content": answer}]
+    return out

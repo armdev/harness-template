@@ -18,10 +18,14 @@ tools: [search_posts]
 
 def test_shipped_roles_are_valid_and_use_only_catalogue_tools():
     found, problems = roles.load(AGENTS / "roles")
-    assert problems == [] and {"researcher", "team-lead", "standup", "incident-commander"} <= set(found)
-    catalogue = {t["name"] for t in yaml.safe_load((AGENTS / "tools.yaml").read_text())["tools"]}
+    assert problems == [] and {"researcher", "team-lead", "standup", "incident-commander", "task-desk"} <= set(found)
+    tools = yaml.safe_load((AGENTS / "tools.yaml").read_text())["tools"]
+    catalogue, writing = {t["name"] for t in tools}, {t["name"] for t in tools if t.get("writes")}
+    assert writing == {"set_task_status", "reassign_task"}
+    assert not found["researcher"].allow_writes and found["task-desk"].allow_writes
     for role in found.values():
         assert roles.missing_tools(role, catalogue) == [], role.name
+        assert roles.unallowed_writes(role, writing) == [], f"{role.name}: uses a writing tool without allow_writes"
         assert role.examples and role.without_model, f"{role.name}: needs examples and a without_model plan"
 
 
@@ -31,7 +35,8 @@ def test_a_role_is_one_file_and_defaults_apply(tmp_path):
     role = found["helper"]
     assert problems == [] and role.max_steps == 4 and role.tools == ("search_posts",)
     assert role.card() == {"name": "helper", "title": "Helper", "description": "Helps.", "tools": ["search_posts"],
-                           "max_steps": 4, "examples": []}
+                           "max_steps": 4, "examples": [], "allow_writes": False}
+    assert roles.unallowed_writes(role, {"search_posts"}) == ["search_posts"]
 
 
 def test_broken_files_are_reported_and_the_rest_still_load(tmp_path):

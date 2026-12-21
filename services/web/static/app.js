@@ -776,7 +776,32 @@ async function pagePerson(handle, q) {
 }
 
 // ------------------------------------------------------------------ Agents (roles that work with tools)
-async function pageAgents(arg) {
+const agentKey = role => `rag-web.agent.${role}`;
+const stepList = steps => steps.map(s => `<li class="${s.ok === false ? "bad" : s.ok ? "ok" : "run"}">
+  <b>${esc(s.tool)}</b> <code>${esc(JSON.stringify(s.arguments))}</code>
+  ${s.result === undefined ? "" : `<details><summary>${s.ok ? "result" : "error"} · ${nf.format(s.result.length)} characters</summary><pre>${esc(s.result)}</pre></details>`}</li>`).join("");
+// Posts a run saw in its tool results: [#id] in the answer links only to those.
+function cited(steps) {
+  const ids = new Set();
+  for (const s of steps) for (const m of (s.result || "").matchAll(/"id":(\d+)/g)) ids.add(+m[1]);
+  return [...ids].map(id => ({ id }));
+}
+const DECISION = { approved: ["ok", "approved and applied"], rejected: ["score", "rejected: nothing changed"], failed: ["bad", "approved, but applying it failed"] };
+
+// One stored run of a conversation: the request, its steps, the answer, and the change it proposed (if any).
+function runCard(r) {
+  const p = r.pending, d = DECISION[r.status];
+  return `<div class="card turn"><p class="ask">${esc(r.input)}</p>
+    ${r.steps.length ? `<details class="steps"><summary>${r.steps.length} tool call(s): ${r.steps.map(s => esc(s.tool)).join(", ")}</summary><ol class="trace">${stepList(r.steps)}</ol></details>` : ""}
+    <div class="bubble-text">${renderAnswer(r.answer, cited(r.steps))}</div>
+    ${p ? `<div class="proposal ${esc(r.status)}"><b>Proposed change</b> <code>${esc(p.tool)} ${esc(JSON.stringify(p.arguments))}</code>
+      ${r.status === "awaiting_approval" ? `<span class="row"><button class="primary" data-decide="${esc(r.id)}" data-approve="1">Approve</button>
+        <button data-decide="${esc(r.id)}">Reject</button><span class="hint">Nothing changes until you approve.</span></span>`
+      : `<span class="chip ${d ? d[0] : "score"}">${esc(d ? d[1] : r.status)}</span>${r.decision && r.decision.result && r.status !== "approved" ? `<span class="m">${esc(r.decision.result.slice(0, 200))}</span>` : ""}`}</div>` : ""}
+    <p class="hint">${r.source === "model" ? esc(r.model) : "no model: tool results"} · ${r.seconds} s · ${when(r.created_at)}</p></div>`;
+}
+
+async function pageAgents(arg, q) {
   const [list, catalogue] = await Promise.all([get("/agents"), get("/agents/tools")]);
   const roles = list.roles;
   if (!roles.length) {
@@ -787,23 +812,48 @@ async function pageAgents(arg) {
   const role = roles.find(r => r.name === arg) || roles[0];
   const tool = name => catalogue.tools.find(t => t.name === name);
   const m = list.model;
+  let cid = q.get("c");
+  if (!cid) { try { cid = sessionStorage.getItem(agentKey(role.name)); } catch { /* storage unavailable */ } }
+  const remember = id => { cid = id; try { id ? sessionStorage.setItem(agentKey(role.name), id) : sessionStorage.removeItem(agentKey(role.name)); } catch { /* storage unavailable */ } };
+  const [conv, recent] = await Promise.all([
+    cid ? get(`/agents/conversations/${encodeURIComponent(cid)}`).catch(() => null) : null,
+    get("/agents/conversations", { role: role.name, limit: 8 }).catch(() => ({ conversations: [] }))]);
+  if (cid && (!conv || conv.role !== role.name)) remember(null);
+  const runs = conv && conv.role === role.name ? conv.runs : [];
+
   view.innerHTML = `<h1>Agents</h1><p class="sub">Each agent is a role: who it is, which tools it may use, how many steps it gets.
-      It works in steps (the model picks a tool, reads the result, decides again) and then answers.
+      It works in steps (the model picks a tool, reads the result, decides again) and then answers. It remembers the conversation, and it can only propose changes: you approve them.
       ${m.configured ? `<span class="chip ok">${esc(m.name)}</span>` : `<span class="chip score">no model: tool results only</span>`}</p>
     ${list.problems.map(p => `<p class="error">role file skipped: ${esc(p)}</p>`).join("")}
     <div class="grid g-agents"><div class="roles">${roles.map(r => `<a class="card role${r.name === role.name ? " on" : ""}" href="#/agents/${encodeURIComponent(r.name)}">
-        <h2>${esc(r.title)}</h2><p class="m">${esc(r.description)}</p></a>`).join("")}
-        <p class="hint">Add a role: one YAML file in <code>agents/roles/</code>. No restart needed.</p></div>
-      <div><div class="card"><h2>${esc(role.title)} <span class="hint">${esc(role.name)} · up to ${role.max_steps} steps</span></h2>
-          <p>${role.tools.map(t => `<span class="chip tool" title="${esc((tool(t) || {}).description || "not in the catalogue")}">${esc(t)}</span>`).join("")}</p>
+        <h2>${esc(r.title)}${r.allow_writes ? ` <span class="chip warnchip" title="may propose changes; you approve each one">proposes changes</span>` : ""}</h2><p class="m">${esc(r.description)}</p></a>`).join("")}
+        <p class="hint">Add a role: one YAML file in <code>agents/roles/</code>. No restart needed.</p>
+        ${recent.conversations.length ? `<div class="card"><h2>Recent conversations</h2><ul class="list convs">${recent.conversations.map(c =>
+          `<li><a href="#/agents/${encodeURIComponent(role.name)}?c=${encodeURIComponent(c.id)}">${esc(c.title)}</a><div class="m">${c.runs} turn(s) · ${when(c.updated_at)}</div></li>`).join("")}</ul></div>` : ""}</div>
+      <div><div class="card"><div class="row"><h2 class="grow">${esc(role.title)} <span class="hint">${esc(role.name)} · up to ${role.max_steps} steps</span></h2>
+            ${runs.length ? `<button type="button" id="anew">New conversation</button>` : ""}</div>
+          <p>${role.tools.map(t => `<span class="chip tool${(tool(t) || {}).writes ? " writes" : ""}" title="${esc((tool(t) || {}).description || "not in the catalogue")}">${esc(t)}</span>`).join("")}</p>
           ${role.missing_tools.length ? `<p class="error">unknown tools: ${role.missing_tools.map(esc).join(", ")}</p>` : ""}
-          <form id="af" class="row"><input class="grow" name="input" maxlength="2000" required placeholder="${esc(role.examples[0] || "Ask this agent…")}">
+          ${role.unallowed_writes.length ? `<p class="error">tools that change data need <code>allow_writes: true</code>: ${role.unallowed_writes.map(esc).join(", ")}</p>` : ""}
+          <form id="af" class="row"><input class="grow" name="input" maxlength="2000" required placeholder="${esc(runs.length ? "Continue the conversation…" : role.examples[0] || "Ask this agent…")}">
             <button class="primary">Run</button><button type="button" id="astop" hidden>Stop</button></form>
-          <div class="row hints">${role.examples.map(e => `<button type="button" class="sugg small-btn">${esc(e)}</button>`).join("")}</div></div>
-        <div id="arun"></div></div></div>`;
+          ${runs.length ? "" : `<div class="row hints">${role.examples.map(e => `<button type="button" class="sugg small-btn">${esc(e)}</button>`).join("")}</div>`}</div>
+        <div id="athread">${runs.map(runCard).join("")}</div><div id="arun"></div></div></div>`;
   const form = document.getElementById("af"), out = document.getElementById("arun"), stop = document.getElementById("astop");
-  const run = form.querySelector("button.primary");
+  const run = form.querySelector("button.primary"), here = `#/agents/${encodeURIComponent(role.name)}`;
   view.querySelectorAll(".hints .sugg").forEach(b => { b.onclick = () => { form.input.value = b.textContent; form.requestSubmit(); }; });
+  const fresh = document.getElementById("anew");
+  if (fresh) fresh.onclick = () => { remember(null); location.hash === here ? route() : go(here); };
+  view.querySelectorAll("[data-decide]").forEach(b => {
+    b.onclick = async () => {
+      view.querySelectorAll("[data-decide]").forEach(x => { x.disabled = true; });
+      try { await api(`/agents/runs/${encodeURIComponent(b.dataset.decide)}/decision`, { method: "POST", body: JSON.stringify({ approve: !!b.dataset.approve }) }); }
+      catch (e) { if (e.status !== 409) alert(e.message); }
+      route();
+    };
+  });
+  const last = document.getElementById("athread").lastElementChild;
+  if (last && q.get("c") === null && runs.length) last.scrollIntoView({ block: "nearest" });
 
   form.onsubmit = async ev => {
     ev.preventDefault();
@@ -811,22 +861,17 @@ async function pageAgents(arg) {
     if (!text || activeStream) return;
     const state = { steps: [], answer: null, done: null, error: null, thinking: true };
     const draw = () => {
-      out.innerHTML = `<div class="card"><h2>Steps</h2><ol class="trace">${state.steps.map(s => `<li class="${s.ok === false ? "bad" : s.ok ? "ok" : "run"}">
-            <b>${esc(s.name)}</b> <code>${esc(JSON.stringify(s.arguments))}</code>
-            ${s.text === undefined ? "" : `<details><summary>${s.ok ? "result" : "error"} · ${nf.format(s.text.length)} characters</summary><pre>${esc(s.text)}</pre></details>`}</li>`).join("")}
+      out.innerHTML = `<div class="card turn live"><p class="ask">${esc(text)}</p><ol class="trace">${stepList(state.steps)}
           ${state.thinking ? `<li class="run"><span class="typing"><i></i><i></i><i></i></span> <span class="m">${state.steps.length ? "reading the result…" : "thinking…"}</span></li>` : ""}</ol>
-          ${state.steps.length || state.thinking ? "" : `<p class="empty">no tool was needed</p>`}</div>
-        ${state.answer === null ? "" : `<div class="card answer"><h2>Answer</h2><div class="bubble-text">${renderAnswer(state.answer, cited(state))}</div>
-          ${state.done ? `<p class="hint">${state.done.source === "model" ? `${esc(state.done.model)} · ${state.done.steps} step(s)` : "no model answered: these are the tool results"} ·
-            ${state.done.seconds} s${state.done.note ? ` · ${esc(state.done.note)}` : ""}</p>` : ""}</div>`}
-        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}`;
+        ${state.answer === null ? "" : `<div class="bubble-text">${renderAnswer(state.answer, cited(state.steps))}</div>`}
+        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}</div>`;
     };
     const controller = new AbortController();
-    activeStream = controller; run.disabled = true; stop.hidden = false; draw();
+    activeStream = controller; run.disabled = true; stop.hidden = false; form.input.value = ""; draw();
     stop.onclick = () => controller.abort();
     try {
       const r = await fetch(`/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ input: text }), signal: controller.signal });
+        body: JSON.stringify({ input: text, ...(cid ? { conversation_id: cid } : {}) }), signal: controller.signal });
       if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(typeof b.detail === "string" ? b.detail : r.statusText); }
       const reader = r.body.getReader(), dec = new TextDecoder();
       let buf = "";
@@ -835,8 +880,9 @@ async function pageAgents(arg) {
         if (done) break;
         buf = parseEvents(buf + dec.decode(value, { stream: true }), (name, data) => {
           if (name === "step") state.thinking = true;
-          else if (name === "tool") { state.steps.push({ name: data.name, arguments: data.arguments }); state.thinking = false; }
-          else if (name === "result") { Object.assign(state.steps[state.steps.length - 1], { ok: data.ok, text: data.text }); state.thinking = true; }
+          else if (name === "tool") { state.steps.push({ tool: data.name, arguments: data.arguments }); state.thinking = false; }
+          else if (name === "result") { Object.assign(state.steps[state.steps.length - 1], { ok: data.ok, result: data.text }); state.thinking = true; }
+          else if (name === "approval") state.thinking = false;
           else if (name === "answer") { state.answer = data.text; state.thinking = false; }
           else if (name === "done") state.done = data;
           else if (name === "error") state.error = data.detail;
@@ -847,16 +893,13 @@ async function pageAgents(arg) {
     finally {
       state.thinking = false;
       if (activeStream === controller) activeStream = null;
-      if (out.isConnected) { run.disabled = false; stop.hidden = true; draw(); }
+      if (state.done) remember(state.done.conversation_id);
+      if (out.isConnected) {
+        if (state.done) { location.hash === here ? route() : go(here); }        // the stored conversation, with the new turn
+        else { run.disabled = false; stop.hidden = true; draw(); }
+      }
     }
   };
-}
-
-// Posts a run saw in its tool results: [#id] in the answer links only to those.
-function cited(state) {
-  const ids = new Set();
-  for (const s of state.steps) for (const m of (s.text || "").matchAll(/"id":(\d+)/g)) ids.add(+m[1]);
-  return [...ids].map(id => ({ id }));
 }
 
 // ------------------------------------------------------------------ router

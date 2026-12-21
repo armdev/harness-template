@@ -34,6 +34,9 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 | `team-lead` | кто перегружен, что срочно или просрочено, что передать | `list_employees`, `list_tasks`, `get_plan` |
 | `standup` | заметка для стендапа одного человека: сегодня, дальше, блокеры | `list_employees`, `get_plan`, `list_tasks`, `list_meetings` |
 | `incident-commander` | открытые блокеры и то, что о них полезного есть в базе знаний | `list_tasks`, `search_posts`, `get_post`, `get_plan` |
+| `task-desk` | меняет одну задачу по запросу (статус или исполнителя); изменение подтверждаете вы | `list_tasks`, `list_employees`, `set_task_status`, `reassign_task` |
+
+`team-lead` тоже может предлагать `reassign_task` и `set_task_status`.
 
 Как добавить роль или инструмент, со всеми полями: [`agents/README.md`](../../agents/README.md).
 
@@ -53,11 +56,33 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 - Повторный вызов (тот же инструмент, те же аргументы) не выполняется.
 - Аргументы проверяются по каталогу: неизвестные имена, неверные типы и значения вне шаблона или диапазона
   отклоняются. Значение, подставляемое в путь, кодируется, поэтому аргумент не может попасть в другой эндпоинт.
-- В этой версии инструменты только читают.
+- Инструмент, меняющий данные, модель никогда не выполняет сама (см. ниже).
 - `mcp` принимает вызовы только от `agent`, а сервисы принимают `mcp` по имени (`TRUSTED_CALLERS`).
 
 **Без модели** (не настроена или не отвечает) запуск выполняет вызовы `without_model` роли и возвращает их
 результаты как ответ, с `source: "tools"`.
+
+## Память
+
+Каждый запуск сохраняется в Postgres (схема `agent`, роль `agent_svc`, миграция `V10__agent_memory.sql`). Событие
+`done` содержит `run_id` и `conversation_id`. Передайте этот `conversation_id` со следующим запросом, и роль
+получит последние четыре хода как историю (ответы обрезаются до 800 символов), включая то, было ли предложенное
+изменение одобрено или отклонено. Разговор принадлежит одной роли.
+
+## Изменения требуют вашего одобрения
+
+Данные меняют два инструмента: `set_task_status` и `reassign_task`. Роль может ими пользоваться только с `allow_writes: true`.
+
+1. Модель вызывает инструмент. Исполнитель проверяет аргументы через `mcp` (`tools/check`) и **не** выполняет
+   вызов. Запуск заканчивается событием `approval` и полем `pending: {tool, arguments}`; он сохраняется в статусе
+   `awaiting_approval`.
+2. Решает человек: `POST /api/agents/runs/{run_id}/decision`. При `{"approve": true}` агент выполняет вызов через
+   `mcp` с подтверждением и сохраняет результат; при `false` ничего не происходит.
+3. Решение по запуску принимается один раз (один защищённый `UPDATE`), поэтому изменение нельзя применить
+   дважды; повторное решение получает 409.
+
+`mcp` тоже это проверяет: без подтверждения он отказывает пишущему инструменту. Причина правила: модель читает
+посты и тексты задач, которые может написать кто угодно, и её можно уговорить. Она предлагает, а действует человек.
 
 ## API (gateway)
 
@@ -65,7 +90,10 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 |---|---|
 | `GET /api/agents` | роли (`name`, `title`, `description`, `tools`, `max_steps`, `examples`, `missing_tools`), `problems` (файлы ролей, которые не удалось использовать, с причиной) и `model` |
 | `GET /api/agents/tools` | каталог инструментов: `name`, `description`, `inputSchema` (JSON-схема аргументов) |
-| `POST /api/agents/{role}/run` | тело `{"input": "...", "stream": true}`. Отдаёт поток server-sent events; с `"stream": false` возвращает один JSON-объект `{role, answer, steps, source, model, seconds}` |
+| `POST /api/agents/{role}/run` | тело `{"input": "...", "stream": true, "conversation_id": "<необязательно>"}`. Отдаёт поток server-sent events; с `"stream": false` возвращает один JSON-объект `{role, answer, steps, source, model, seconds, run_id, conversation_id, pending?}` |
+| `GET /api/agents/conversations?role=&limit=` | последние разговоры, сначала новые, с числом запусков |
+| `GET /api/agents/conversations/{id}` | разговор с его запусками, сначала старые (`input`, `answer`, `steps`, `status`, `pending`, `decision`) |
+| `POST /api/agents/runs/{run_id}/decision` | `{"approve": true}` применяет предложенное изменение один раз и возвращает `result`; `false` отклоняет. 409, если у запуска ничего не ждёт решения |
 
 События потокового запуска, по порядку:
 
@@ -74,8 +102,9 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 | `step` | `{n, of}`: начинается вызов модели |
 | `tool` | `{n, name, arguments}`: инструмент, который выбрала модель |
 | `result` | `{n, name, ok, text}`: что вернул инструмент (обрезано до 1500 символов) |
+| `approval` | `{n, name, arguments}`: изменение, которое предлагает роль; пока ничего не изменено |
 | `answer` | `{text}` |
-| `done` | `{role, steps, tools, source, model, seconds, note?}`; `source` — `model` или `tools` |
+| `done` | `{role, steps, tools, source, model, seconds, run_id, conversation_id, note?, pending?}`; `source` — `model` или `tools` |
 
 Пока модель работает, каждые 10 с отправляется строка-комментарий (`: keep-alive`), чтобы прокси не обрывали соединение.
 
@@ -97,13 +126,14 @@ curl -sN localhost:8080/api/agents/team-lead/run -H 'content-type: application/j
 | Часть | Файлы |
 |---|---|
 | роли и инструменты | `agents/roles/*.yaml`, `agents/tools.yaml`, `agents/README.md` |
-| исполнитель | `services/agent/app.py` (API, поток), `executor.py` (цикл шагов, чистые функции), `roles.py` (файлы ролей) |
+| исполнитель | `services/agent/app.py` (API, поток), `executor.py` (цикл шагов, чистые функции), `roles.py` (файлы ролей), `store.py` (разговоры и запуски) |
 | инструменты | `services/mcp/app.py` (JSON-RPC), `registry.py` (каталог, проверка аргументов, сокращение результата) |
-| тесты | `services/agent/tests`, `services/mcp/tests` (юнит, `make test`), `contract/test_agents.py` (API) |
+| тесты | `services/agent/tests`, `services/mcp/tests` (юнит, `make test`), `contract/test_agents.py`, `contract/test_agents_memory.py` (API) |
 | подключение | compose `agent` (доверяет `gateway`) и `mcp` (доверяет `agent`); `mcp` — доверенный вызывающий для search, content, graph и planner; маршруты gateway `/api/agents*`; задания и алерты Prometheus |
 | портал | `services/web/static/app.js`: `pageAgents` (роли, запуск с живыми шагами, ответ) |
 
-Чего нет в этой версии: инструментов, меняющих данные, памяти между запусками, маршрутизатора, выбирающего роль,
-фоновых агентов. Чат и перепланирование в планировщике по-прежнему работают на своих фиксированных конвейерах.
+Чего нет в этой версии: учётных записей пользователей (поэтому разговоры не приватны, и любой, у кого есть
+доступ к API, может принять решение по ожидающему изменению), маршрутизатора, выбирающего роль, фоновых агентов.
+Чат и перепланирование в планировщике по-прежнему работают на своих фиксированных конвейерах.
 
 Назад к [оглавлению документации](../README.md) · предыдущая: [Планировщик](08-planner.md)
