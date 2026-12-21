@@ -1,0 +1,85 @@
+# The tool catalogue: what an agent may call. One entry = one read-only call to an internal service, made by the
+# mcp service (signed as `mcp`). Roles (agents/roles/*.yaml) pick from these by name.
+#
+#   service    the internal service that answers (mcp needs <SERVICE>_URL and a place in its TRUSTED_CALLERS)
+#   path       its path; {name} is filled from the argument of that name, everything else goes in the query string
+#   arguments  what the model may pass: type (string | integer | boolean | array), required, default, enum, pattern,
+#              max_length, minimum, maximum, items (enum of an array's strings). Anything else is refused.
+#   result     what the model gets back, kept small because every token costs time on a CPU:
+#              list = the key holding the rows, fields = the columns kept, limit = the most rows;
+#              keep = top-level keys kept as they are; text = fields cut to that many characters.
+tools:
+  - name: search_posts
+    description: Full-text search over the knowledge posts. Returns the best matching posts (id, title, author, tags).
+    service: search
+    path: /search
+    arguments:
+      q: {type: string, required: true, max_length: 200, description: "the words to look for"}
+      tag: {type: string, pattern: "^[a-z0-9-]{1,32}$", description: "only posts with this tag"}
+      author: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "only posts by this author"}
+      limit: {type: integer, minimum: 1, maximum: 10, default: 5}
+    result: {list: hits, fields: [id, title, author, tags], limit: 10}
+
+  - name: get_post
+    description: Read one knowledge post in full by its id (use after search_posts).
+    service: content
+    path: /posts/{id}
+    arguments:
+      id: {type: integer, required: true, minimum: 1, description: "the post id"}
+    result: {keep: [id, title, author, tags, body], text: {body: 2500}}
+
+  - name: related_posts
+    description: Posts related to a post through shared tags or the same author (knowledge graph).
+    service: graph
+    path: /related/{id}
+    arguments:
+      id: {type: integer, required: true, minimum: 1, description: "the post id"}
+      limit: {type: integer, minimum: 1, maximum: 10, default: 5}
+    result: {list: related, fields: [id, title, author, shared_tags], limit: 10}
+
+  - name: tag_overview
+    description: A tag in the knowledge graph - how many posts carry it and which tags appear together with it.
+    service: graph
+    path: /tags/{tag}
+    arguments:
+      tag: {type: string, required: true, pattern: "^[a-z0-9-]{1,32}$"}
+    result: {keep: [tag, posts], list: related, fields: [tag, together], limit: 10}
+
+  - name: list_employees
+    description: The people of the IT department with their load - open tasks and hours, overdue and urgent tasks, meeting hours this week, load (above 1 = more work than a week of focus time).
+    service: planner
+    path: /employees
+    arguments:
+      team: {type: string, max_length: 64, description: "only this team"}
+    result: {list: employees, fields: [handle, name, role, team, open_tasks, open_hours, overdue, urgent, meeting_hours, load], limit: 40}
+
+  - name: list_tasks
+    description: Jira-style tasks with their priority (score, bucket now/next/later/someday) and the reasons for it. Filter by person, severity, status or text; most important first by default.
+    service: planner
+    path: /tasks
+    arguments:
+      assignee: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "employee handle, e.g. anna.petrosyan"}
+      severity: {type: array, items: [blocker, critical, major, minor, trivial]}
+      status: {type: string, enum: [open, todo, in_progress, review, done], default: open}
+      q: {type: string, max_length: 100, description: "words in the key, title or description"}
+      sort: {type: string, enum: [priority, due, severity, estimate, key], default: priority}
+      limit: {type: integer, minimum: 1, maximum: 25, default: 12}
+    result: {list: tasks, fields: [key, title, severity, status, assignee, estimate_hours, due, bucket, reasons, blocked_by, blocks], limit: 25}
+
+  - name: get_plan
+    description: One person's plan for the next working days - the order of their tasks, what is scheduled each day around their meetings, what does not fit, and warnings.
+    service: planner
+    path: /plan/{handle}
+    arguments:
+      handle: {type: string, required: true, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "employee handle"}
+      days: {type: integer, minimum: 1, maximum: 10, default: 5}
+    result: {keep: [order, summary, warnings, unscheduled], list: days, fields: [date, weekday, meetings, items, meeting_minutes, focus_minutes], limit: 10}
+
+  - name: list_meetings
+    description: Meetings on the coming days, for one person or for everyone, in time order.
+    service: planner
+    path: /meetings
+    arguments:
+      attendee: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "employee handle"}
+      days: {type: integer, minimum: 1, maximum: 14, default: 5}
+    result: {list: meetings, fields: [title, starts_at, ends_at, organizer, attendees], limit: 30}

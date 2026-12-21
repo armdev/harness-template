@@ -85,6 +85,9 @@ jobs:
           grep -q "11 employees, 61 tasks, 57 meetings" "$RUNNER_TEMP/seed4.txt"
           curl -fsS http://localhost:8081/api/planner/plan/anna.petrosyan > "$RUNNER_TEMP/plan.txt"
           grep -q '"key":"PAY-101"' "$RUNNER_TEMP/plan.txt"                     # the blocker is planned
+          curl -fsS http://localhost:8081/api/agents/team-lead/run -H 'content-type: application/json' \
+               -d '{"input":"Who is overloaded?","stream":false}' > "$RUNNER_TEMP/agent.txt"
+          grep -q 'aram.grigoryan' "$RUNNER_TEMP/agent.txt"                     # the role's tools saw the team
 
       - name: Report
         if: always()

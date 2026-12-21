@@ -27,7 +27,7 @@ it back, finds it through search, and prints where everything is:
 
 ```
 Accessible URLs
-  Web portal (rag-web)       http://localhost:8081  analyze · search · graph · chat · plan · write
+  Web portal (rag-web)       http://localhost:8081  analyze · search · graph · chat · plan · agents · write
   Public API                 http://localhost:8080  (opens the docs)
   API docs (Swagger UI)      http://localhost:8080/docs
   API docs (ReDoc)           http://localhost:8080/redoc
@@ -92,12 +92,18 @@ one generation at a time and cached answers. Details: [Planner](docs/en/08-plann
 
 ![rag-web: plan](docs/assets/plan-person.png)
 
+**Agents** are roles that work with tools. A role is one YAML file in `agents/roles/` (who the agent is, which tools
+it may use, how many steps it gets); the tools are a catalogue in `agents/tools.yaml`, served by `mcp` over JSON-RPC.
+One generic executor runs every role: the model picks a tool, reads the result, decides again, then answers, and
+the portal shows each step. Adding an agent is adding a file, with no rebuild or restart: see
+[`agents/README.md`](agents/README.md) and [Agents](docs/en/09-agents.md) ([по-русски](docs/ru/09-agents.md)).
+
 ### Only the application, without the harness
 
 The RAG system runs on its own: no harness, console, make or python on the host, just Docker and curl.
 
 ```bash
-./app.sh                    # build + start web, gateway, content, search, notify, graph, chat, planner (+ postgres, kafka, neo4j), smoke test, URLs
+./app.sh                    # build + start web, gateway, content, search, notify, graph, chat, planner, agent, mcp (+ postgres, kafka, neo4j), smoke test, URLs
 ./app.sh test               # the API specification (contract suite) against it
 ./app.sh status · logs search · down
 ./app.sh export ../rag-app  # a standalone copy of the application, with no harness files: cd ../rag-app && ./app.sh
@@ -191,7 +197,7 @@ harness/
   tests/                      tests of the harness itself (make harness-test)
   CHANGELOG.md  HARNESS.md    releases with first-run impact · design, versioning, steering loop
 docker-compose.yml            the reference system's architecture (checked by the topology sensor)
-services/  libs/common/       web (rag-web portal) · gateway · content · search · notify · graph (Neo4j) · chat (RAG) · planner; signed calls, logging, metrics, model client
+services/  libs/common/       web (rag-web portal) · gateway · content · search · notify · graph (Neo4j) · chat (RAG) · planner · agent · mcp; signed calls, logging, metrics, model client
 db/migrations/  db/graph/     Flyway (PostgreSQL) · Cypher constraints (Neo4j, applied by graph-init)
 contract/  eval/  tools/      API specification · search-quality eval · test tooling image
 infra/prometheus/             scrape config and alert rules

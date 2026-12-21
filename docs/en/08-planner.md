@@ -172,4 +172,4 @@ sudo systemctl restart ollama
 | data | `services/web/static/datasets/planner.json` (seeded by `tools/seed.py`, or by the portal) |
 | portal | `services/web/static/app.js`: `pagePlan` (team load, task filters, work graph), `pagePerson` (week, order of work, AI re-plan, status changes) |
 
-Back to the [documentation index](../README.md) · previous: [Demo](07-demo.md)
+Back to the [documentation index](../README.md) · previous: [Demo](07-demo.md) · next: [Agents](09-agents.md)

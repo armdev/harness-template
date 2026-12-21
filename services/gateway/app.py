@@ -28,6 +28,7 @@ async def lifespan(_app):
     clients["graph"] = SignedClient(os.environ["GRAPH_URL"])
     clients["chat"] = SignedClient(os.environ["CHAT_URL"])
     clients["planner"] = SignedClient(os.environ["PLANNER_URL"])
+    clients["agent"] = SignedClient(os.environ["AGENT_URL"])
     yield
     for c in clients.values():
         c.close()
@@ -242,3 +243,26 @@ async def planner_graph(handle: str | None = Query(None, pattern=HANDLE),
                         team: str | None = Query(None, min_length=1, max_length=64), start: date | None = None,
                         limit: int = Query(80, ge=1, le=300)) -> Response:
     return await forward("planner", "GET", "/graph", params=given(handle=handle, team=team, start=start, limit=limit))
+
+
+# ------------------------------------------------------------------ agents: roles that work with tools
+@app.get("/api/agents", summary="The agent roles: what each is for, its tools and example requests",
+         description="Roles are files (`agents/roles/*.yaml`): add a file and the role is listed here. A file that "
+                     "cannot be used is reported under `problems`.")
+async def list_agents() -> Response:
+    return await forward("agent", "GET", "/roles")
+
+
+@app.get("/api/agents/tools", summary="The tools agents may use, with the JSON schema of their arguments")
+async def list_agent_tools() -> Response:
+    return await forward("agent", "GET", "/tools")
+
+
+@app.post("/api/agents/{role}/run", summary="Ask a role; it works in steps with its tools and answers",
+          description="Streams server-sent events: `step` (a model call starts), `tool` (the tool it chose and the "
+                      "arguments), `result` (what the tool returned), `answer`, `done` (`steps`, `tools`, `source`: "
+                      "`model`, or `tools` when no model answered and the role's fixed tool calls were listed "
+                      "instead). With `\"stream\": false` the same run comes back as one JSON object.")
+async def run_agent(body: Annotated[dict, Body(examples=[{"input": "Who is overloaded this week?"}])],
+                    role: str = Path(pattern=r"^[a-z][a-z0-9-]{1,40}$")) -> Response:
+    return await relay(clients["agent"], "POST", f"/roles/{role}/run", service="agent", json=body)

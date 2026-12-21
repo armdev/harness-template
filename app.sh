@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The application alone: the RAG system (web, gateway, content, search, notify, graph, chat, planner + postgres, kafka,
-# neo4j),
+# The application alone: the RAG system (web, gateway, content, search, notify, graph, chat, planner, agent, mcp +
+# postgres, kafka, neo4j),
 # without the harness, the console or make. Needs only docker (compose v2) and curl.
 #
 #   ./app.sh [up]            build + start the application, wait until healthy, smoke-test it, print URLs
@@ -40,7 +40,7 @@ PROMETHEUS="http://$HOST:$(env_value PROMETHEUS_PORT 9090)"
 DC=(docker compose -f docker-compose.yml)   # only the application's compose file, never the harness overlay
 
 # What a standalone copy of the application contains (`export`); everything else is the harness or its docs.
-APP_PATHS=(services libs db infra contract tools docker-compose.yml .env.example .dockerignore app.sh)
+APP_PATHS=(services libs db infra contract tools agents docker-compose.yml .env.example .dockerignore app.sh)
 
 preflight() {
   command -v docker >/dev/null || die "docker is not installed: https://docs.docker.com/engine/install/"
@@ -110,11 +110,14 @@ smoke() {
   local team
   team=$(curl -fsS "$WEB/api/planner/employees") && grep -q '"employees"' <<< "$team" \
     && ok "planner answers through the portal" || { fail "the planner does not answer: ./app.sh logs planner"; return 1; }
+  local roles
+  roles=$(curl -fsS "$WEB/api/agents") && grep -q '"name":"researcher"' <<< "$roles" \
+    && ok "agent roles are loaded (agents/roles)" || { fail "no agent roles: ./app.sh logs agent"; return 1; }
 }
 
 urls() {
   printf '\n%sURLs%s\n' "$B" "$N"
-  printf '  %-24s %s%s%s\n' "Web portal (rag-web)" "$C" "$WEB" "$N  analyze · search · graph · chat · plan · write"
+  printf '  %-24s %s%s%s\n' "Web portal (rag-web)" "$C" "$WEB" "$N  analyze · search · graph · chat · plan · agents · write"
   printf '  %-24s %s%s%s\n' "API docs (Swagger UI)" "$C" "$API/docs" "$N"
   printf '  %-24s %s%s%s\n' "OpenAPI schema" "$C" "$API/openapi.json" "$N"
   printf '  %-24s %s\n' "  posts" "POST $API/api/posts · GET $API/api/posts/{id} · GET $API/api/posts?author="
@@ -122,6 +125,7 @@ urls() {
   printf '  %-24s %s\n' "  knowledge graph" "GET  $API/api/posts/{id}/related · /api/tags/{tag}[/posts] · /api/graph/overview"
   printf '  %-24s %s\n' "  notifications" "GET  $API/api/notifications?author="
   printf '  %-24s %s\n' "  chat (RAG answer)" "POST $API/api/chat   (streamed; model: $(env_value CHAT_LLM_URL http://ollama:11434/v1))"
+  printf '  %-24s %s\n' "  agents (roles + tools)" "GET  $API/api/agents · /api/agents/tools · POST /api/agents/{role}/run"
   printf '  %-24s %s\n' "  planner" "GET  $API/api/planner/employees · /tasks · /plan/{handle} · /status · POST /import · /plan/{handle}/ai[/jobs]"
   if "${DC[@]}" --profile observability ps --status running --services 2>/dev/null | grep -qx prometheus; then
     printf '  %-24s %s%s%s\n' "Prometheus" "$C" "$PROMETHEUS" "$N"
@@ -143,7 +147,8 @@ export_app() {
 # RAG application
 
 Posts (content), full-text search (search), notifications (notify) and a knowledge graph (graph, Neo4j)
-behind one public gateway, a planner of employees' tasks and meetings (planner, rules + a language model), and a web
+behind one public gateway, a planner of employees' tasks and meetings (planner, rules + a language model), agents
+(roles in `agents/roles/*.yaml` that work with tools from `agents/tools.yaml`), and a web
 portal (web) for all of it: http://localhost:8081. Services call each other with Ed25519-signed requests; posts flow to search,
 notify and graph over Kafka (`content.post.created`).
 

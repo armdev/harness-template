@@ -67,7 +67,7 @@ running() { docker compose --profile observability --profile local-llm ps --stat
 print_urls() {
   printf '\n%sAccessible URLs%s\n' "$B" "$N"
   if running gateway; then
-    printf '  %-26s %s%s%s\n' "Web portal (rag-web)" "$C" "http://$HOST:$WEB_PORT" "$N  analyze · search · graph · chat · write"
+    printf '  %-26s %s%s%s\n' "Web portal (rag-web)" "$C" "http://$HOST:$WEB_PORT" "$N  analyze · search · graph · chat · plan · agents · write"
     printf '  %-26s %s%s%s\n' "Public API" "$C" "$API" "$N  (opens the docs)"
     printf '  %-26s %s%s%s\n' "API docs (Swagger UI)" "$C" "$API/docs" "$N"
     printf '  %-26s %s%s%s\n' "API docs (ReDoc)" "$C" "$API/redoc" "$N"

@@ -21,3 +21,7 @@ scrape_configs:
     static_configs: [{ targets: ["chat:8000"] }]
   - job_name: planner
     static_configs: [{ targets: ["planner:8000"] }]
+  - job_name: mcp
+    static_configs: [{ targets: ["mcp:8000"] }]
+  - job_name: agent
+    static_configs: [{ targets: ["agent:8000"] }]
