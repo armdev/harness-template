@@ -62,7 +62,7 @@ services:
       FLYWAY_PLACEHOLDERS_SEARCH_DB_PASSWORD: ${SEARCH_DB_PASSWORD:-search-dev}
       FLYWAY_PLACEHOLDERS_NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:-notify-dev}
       FLYWAY_PLACEHOLDERS_PLANNER_DB_PASSWORD: ${PLANNER_DB_PASSWORD:-planner-dev}
-      FLYWAY_PLACEHOLDERS_AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent-dev}
+      FLYWAY_PLACEHOLDERS_AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent-dev}   # password of agent_svc (agent's memory)
     volumes:
       - ./db/migrations:/flyway/sql:ro
     depends_on:
