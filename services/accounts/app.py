@@ -1,6 +1,7 @@
 """accounts: the people who can sign in. Checks passwords and issues signed tokens (common.identity).
 
-  POST /login      {username, password} -> {token, expires_at, user}; 401 wrong, 429 locked after repeated failures
+  POST /login      {username, password} -> {token, expires_at, user}; 401 wrong; 429 after repeated failures
+                   for that name, whether or not it exists (throttle.py)
   GET  /me         the signed-in user (named by the gateway)
   POST /password   {current, new}: change one's own password
   GET  /users      everyone (admins only)
@@ -14,8 +15,9 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from cryptography.hazmat.primitives import serialization
@@ -29,11 +31,12 @@ import passwords
 from common import identity
 from common.service_auth import keys_dir, require_caller
 from common.telemetry import create_app
+from throttle import Throttle
 
 log = logging.getLogger(__name__)
 pool = ConnectionPool(os.environ.get("DB_DSN", ""), open=False, kwargs={"row_factory": dict_row})
 TTL = int(float(os.environ.get("TOKEN_TTL_HOURS", "8")) * 3600)
-MAX_FAILURES, LOCK = 5, timedelta(minutes=5)
+guesses = Throttle()
 signing: dict[str, Ed25519PrivateKey] = {}
 # The same work is done for an unknown user as for a wrong password, so timing does not reveal who exists.
 DUMMY_HASH = passwords.hash_password("no-such-user-placeholder")
@@ -115,23 +118,18 @@ def login(body: LoginIn, _caller: str = Depends(auth)) -> dict:
 
 
 def check_password(body: LoginIn) -> tuple[dict | None, HTTPException | None]:
-    """(the user, None) when the password is right, else (None, the refusal). Counts failures and locks."""
-    now = datetime.now(UTC)
+    """(the user, None) when the password is right, else (None, the refusal). An unknown name is answered, timed
+    and throttled exactly like a wrong password, so nothing here says who has an account."""
+    now = time.time()
+    if guesses.blocked(body.username, now):
+        return None, HTTPException(status_code=429, detail="too many wrong passwords; try again in a few minutes")
     with pool.connection() as conn:
-        row = conn.execute("SELECT name, password_hash, role, failed_logins, locked_until FROM accounts.users "
-                           "WHERE name = %s FOR UPDATE", (body.username,)).fetchone()
-        if row is not None and row["locked_until"] is not None and row["locked_until"] > now:
-            return None, HTTPException(status_code=429,
-                                       detail="too many wrong passwords; try again in a few minutes")
-        if passwords.verify(body.password, row["password_hash"] if row else DUMMY_HASH) and row is not None:
-            conn.execute("UPDATE accounts.users SET failed_logins = 0, locked_until = NULL WHERE name = %s",
-                         (row["name"],))
-            return row, None
-        if row is not None:
-            failures = row["failed_logins"] + 1
-            conn.execute("UPDATE accounts.users SET failed_logins = %s, locked_until = %s WHERE name = %s",
-                         (0 if failures >= MAX_FAILURES else failures,
-                          now + LOCK if failures >= MAX_FAILURES else None, row["name"]))
+        row = conn.execute("SELECT name, password_hash, role FROM accounts.users WHERE name = %s",
+                           (body.username,)).fetchone()
+    if passwords.verify(body.password, row["password_hash"] if row else DUMMY_HASH) and row is not None:
+        guesses.succeeded(body.username)
+        return row, None
+    guesses.failed(body.username, now)
     return None, HTTPException(status_code=401, detail="wrong user name or password")
 
 

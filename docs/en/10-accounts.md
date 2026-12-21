@@ -53,8 +53,9 @@ required mode any signed-in person may use them.
 
 ## How it works
 
-- **Passwords** are stored as scrypt hashes with a salt per user. Five wrong passwords in a row lock the account
-  for five minutes (429). A wrong user name and a wrong password get the same answer and take the same time.
+- **Passwords** are stored as scrypt hashes with a salt per user. A wrong user name and a wrong password get the
+  same answer and take the same time. Five wrong passwords for a name within five minutes refuse that name for
+  five minutes (429), whether or not it exists, so the refusal does not reveal who has an account.
 - **The first administrator** is created at the first start from `ADMIN_USER` / `ADMIN_PASSWORD`, when there are
   no users at all. Changing those variables later does not change an existing account.
 - **Tokens** are signed by the accounts service with its own Ed25519 service key. The gateway checks them with
@@ -91,10 +92,10 @@ The contract suite specifies the open mode and is meant to run against it.
 
 | Part | Files |
 |---|---|
-| service | `services/accounts/app.py` (login, users), `passwords.py` (scrypt, pure) |
+| service | `services/accounts/app.py` (login, users), `passwords.py` (scrypt, pure), `throttle.py` (guess limiting, pure) |
 | tokens and the user between services | `libs/common/common/identity.py`, `service_auth.py` (the user is signed with the path) |
 | gateway | `services/gateway/app.py` (`authenticate`, `/api/auth/*`, `/api/users`), `auth.py` (who needs a login, pure) |
-| ownership | `services/agent/app.py` (`visible`), `store.py`; migrations `V12__accounts.sql`, `V13__agent_conversation_owner.sql` |
+| ownership | `services/agent/app.py` (`visible`), `store.py`; migrations `V12__accounts.sql`, `V13__agent_conversation_owner.sql`, `V14__accounts_drop_login_counters.sql` |
 | tests | `libs/common/tests/test_identity.py`, `services/accounts/tests`, `services/gateway/tests` (unit), `contract/test_accounts.py` (API) |
 
 ## Limits of this version
@@ -102,6 +103,8 @@ The contract suite specifies the open mode and is meant to run against it.
 - No self-registration, no password reset by e-mail, no single sign-on: an administrator adds users.
 - A user cannot be disabled or deleted through the API yet, and a token stays valid until it expires.
 - Two roles only: `admin` and `member`. There are no per-team permissions.
+- Someone who knows a user name can keep it locked by guessing passwords (true of any lockout). The count is kept
+  in memory, so a restart of `accounts` clears it.
 - The token is in the browser's local storage, so a script injected into the page could read it.
 
 Back to the [documentation index](../README.md) · previous: [Agents](09-agents.md)

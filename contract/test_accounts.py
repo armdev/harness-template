@@ -67,6 +67,10 @@ def test_repeated_wrong_passwords_lock_the_account(api, member):
         assert api.post("/api/auth/login", json={"username": name, "password": "wrong-password"}).status_code == 401
     locked = api.post("/api/auth/login", json={"username": name, "password": password})
     assert locked.status_code == 429 and "try again" in locked.json()["detail"]      # even the right password
+    ghost = "ghost-" + uuid.uuid4().hex[:8]                                           # a name nobody has
+    codes = [api.post("/api/auth/login", json={"username": ghost, "password": "wrong-password"}).status_code
+             for _ in range(6)]
+    assert codes == [401] * 5 + [429]                 # throttled exactly like a real one: no telling who exists
 
 
 def test_a_client_cannot_name_itself_a_user_with_headers(api):
