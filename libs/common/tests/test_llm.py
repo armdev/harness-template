@@ -126,8 +126,8 @@ class FakeAgent:
     """What AgentModel needs of a SignedClient: get() and stream()."""
 
     def __init__(self, handler):
-        self.http, self.requests = httpx.Client(base_url="http://agent.test/model",
-                                                transport=httpx.MockTransport(handler)), []
+        self.http, self.requests, self.cancelled = httpx.Client(
+            base_url="http://agent.test/model", transport=httpx.MockTransport(handler)), [], []
 
     def get(self, url, **kw):
         return self.http.get(url, **kw)
@@ -135,6 +135,10 @@ class FakeAgent:
     def stream(self, method, url, **kw):
         self.requests.append(kw.get("json"))
         return self.http.stream(method, url, **kw)
+
+    def post(self, url, **kw):
+        self.cancelled.append(kw["json"]["id"])
+        return self.http.post(url, **kw)
 
     def close(self):
         self.http.close()
@@ -164,6 +168,7 @@ def test_agent_model_sends_the_role_and_passes_heartbeats_on():
     assert list(m.stream([{"role": "user", "content": "q"}], json_mode=True, heartbeats=True)) == ["", "Hel", "lo"]
     sent = client.requests[0]
     assert sent["role"] == "chat" and sent["response_format"] == {"type": "json_object"} and "model" not in sent
+    assert len(sent["id"]) == 32 and client.cancelled == []              # read to the end: nothing to cancel
     assert list(m.stream([{"role": "user", "content": "q"}])) == ["Hel", "lo"]            # no heartbeats asked for
     failing = AgentModel(agent({"configured": True}, sse("par") [:-len(b"data: [DONE]\n\n")] +
                                b'data: {"error": {"message": "the model is unavailable"}}\n\n'))
@@ -172,3 +177,16 @@ def test_agent_model_sends_the_role_and_passes_heartbeats_on():
         for piece in failing.stream([]):
             got.append(piece)
     assert got == ["par"]
+
+
+def test_agent_model_cancels_a_generation_it_stops_reading():
+    client = agent({"configured": True}, sse("one", "two", "three"))
+    m = AgentModel(client, role="chat")
+    stream = m.stream([{"role": "user", "content": "q"}])
+    assert next(stream) == "one"
+    stream.close()                                                       # the reader went away
+    assert client.cancelled == [client.requests[0]["id"]]
+    failing = agent({"configured": True}, b'data: {"error": {"message": "the model is unavailable"}}\n\n')
+    with pytest.raises(ModelUnavailable):
+        list(AgentModel(failing).stream([]))
+    assert failing.cancelled == [failing.requests[0]["id"]]             # a failed one is cancelled too: harmless

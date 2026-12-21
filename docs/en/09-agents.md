@@ -102,8 +102,12 @@ flowchart LR
   (`agents/roles/chat.yaml`, `replan.yaml`). The agent service puts the role's prompt in front of the system
   message the pipeline sends (the posts; the answer format). They are listed under `pipelines`, and are not run
   or routed as agents.
-- **Keep-alives.** While a generation waits for its turn, the agent sends a comment line every 10 s and Chat
+- **Keep-alives.** While a generation waits for its turn, the agent sends a comment line every 3 s and Chat
   passes it on, so a long wait does not cut the stream.
+- **Nobody reading, no generation.** When the reader of a chat answer goes away (a closed tab), the gateway
+  closes its stream to Chat, Chat ends the answer and tells the agent (`POST /model/cancel`), and the generation
+  gives up its place in the queue or stops at the next piece of text: within a few seconds, not at the end of
+  the answer. Agent runs and re-plans are not cancelled this way: their results are stored and reused.
 - **Retries.** A model that answers 429 or 5xx (busy, still loading) is tried twice more, after 1 s and 3 s.
 
 The endpoint is the OpenAI streaming format (`common.llm.AgentModel` is its client), signed like every call

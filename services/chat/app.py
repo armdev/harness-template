@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterator
+import threading
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
 from fastapi import Depends, HTTPException
+from fastapi.concurrency import iterate_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -115,7 +117,9 @@ def retrieve(user_turns: list[str], k: int) -> list[dict]:
     return sources
 
 
-def answer(history: list[dict], sources: list[dict]) -> Iterator[str]:
+def answer(history: list[dict], sources: list[dict], stop: threading.Event) -> Iterator[str]:
+    """The events of an answer. `stop` is set when the reader went away: the answer ends at the next piece (or
+    keep-alive), which closes the stream to the agent service and frees the model for the next request."""
     yield event("sources", [{k: v for k, v in s.items() if k != "body"} | {"snippet": s["body"][:240]}
                             for s in sources])
     if not sources:
@@ -128,6 +132,8 @@ def answer(history: list[dict], sources: list[dict]) -> Iterator[str]:
     think, text = ThinkFilter(), []
     try:
         for piece in model.stream(build_messages(history, sources), heartbeats=True):
+            if stop.is_set():
+                return
             if piece == "":                            # the model is busy or still reading: keep the stream alive
                 yield ":\n"                            # (a comment line inside the next event, valid in SSE)
                 continue
@@ -164,5 +170,18 @@ def chat(body: ChatIn, _caller: str = Depends(auth)) -> StreamingResponse:
     history = [m.model_dump() for m in body.messages]
     sources = retrieve([m.content for m in body.messages if m.role == "user"], body.k)
     log.info("chat: %d sources (%d from the graph)", len(sources), sum(s["via"] == "graph" for s in sources))
-    return StreamingResponse(answer(history, sources), media_type="text/event-stream",
+    stop = threading.Event()
+
+    events = answer(history, sources, stop)
+
+    async def body() -> AsyncIterator[str]:
+        try:
+            async for chunk in iterate_in_threadpool(events):
+                yield chunk
+        finally:                                       # also when our reader disconnects (the task is cancelled)
+            stop.set()                                 # seen by an answer that is being produced right now
+            if not events.gi_running:
+                events.close()                         # one that is paused at a yield is ended here
+
+    return StreamingResponse(body(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

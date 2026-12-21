@@ -15,6 +15,7 @@ from the mcp service, the model from an OpenAI-compatible endpoint through commo
   POST /schedules/{name}/run  run a schedule now
 
   GET  /model/status          the model: name, configured, reachable, reasoning on or off, generations waiting
+  POST /model/cancel          give up a generation by the id its caller gave it
   POST /model/chat/completions   the model for other services (Chat, the planner), in the OpenAI streaming format;
                                  `role` names a pipeline role whose prompt goes in front of the system message
 
@@ -42,7 +43,7 @@ import logging
 import os
 import queue
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path as FilePath
@@ -52,6 +53,7 @@ import httpx
 import psycopg
 import yaml
 from fastapi import Depends, HTTPException, Path, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -81,6 +83,7 @@ one_at_a_time = threading.Lock()         # generations do not share the cores: e
 waiting = {"n": 0}                       # generations waiting for or holding the lock
 probe: dict = {"at": -1e9, "reachable": False}
 HEARTBEAT = 10.0
+MODEL_HEARTBEAT = 3.0                    # on /model: a caller that left is noticed at the next line sent to it
 state: dict = {"mcp": None, "tools": [], "tools_at": -1e9, "rpc_id": 0}
 
 
@@ -175,17 +178,30 @@ def list_tools(_caller: str = Depends(auth)) -> dict:
     return {"tools": catalogue()}
 
 
-def generate(messages: list[dict], temperature: float, max_tokens: int, json_mode: bool) -> Iterator[str]:
-    """One generation, alone on the model: the answer's text piece by piece, reasoning removed."""
+def generate(messages: list[dict], temperature: float, max_tokens: int, json_mode: bool,
+             cancelled: threading.Event | None = None) -> Iterator[str]:
+    """One generation, alone on the model: the answer's text piece by piece, reasoning removed.
+    `cancelled` (set when nobody reads the answer any more) gives the turn up while it waits, and stops the model
+    at the next piece: leaving the loop closes the stream to the model, which then stops generating."""
+    gone = cancelled.is_set if cancelled is not None else (lambda: False)
     waiting["n"] += 1
     try:
-        with one_at_a_time:
+        while not one_at_a_time.acquire(timeout=1.0):
+            if gone():
+                return
+        try:
             think = ThinkFilter()
-            for piece in model.stream(messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode):
+            pieces = model.stream(messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode)
+            for piece in pieces:
+                if gone():
+                    pieces.close()
+                    return
                 if out := think.feed(piece):
                     yield out
             if rest := think.flush():
                 yield rest
+        finally:
+            one_at_a_time.release()
     finally:
         waiting["n"] -= 1
 
@@ -404,6 +420,15 @@ class Completion(BaseModel):
     max_tokens: int = Field(2048, ge=1, le=8192)
     response_format: dict | None = None
     role: str | None = Field(None, pattern=r"^[a-z][a-z0-9-]{1,40}$", description="a pipeline role: its prompt leads")
+    id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$", description="the caller's name for this generation, "
+                                                                       "to cancel it with POST /model/cancel")
+
+
+class CancelIn(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+running: dict[str, threading.Event] = {}     # generations a caller may cancel, by the id it gave
 
 
 def with_role_prompt(messages: list[dict], name: str | None) -> list[dict]:
@@ -427,44 +452,67 @@ def model_status(_caller: str = Depends(auth)) -> dict:
 
 
 @app.post("/model/chat/completions")
-def completions(body: Completion, _caller: str = Depends(auth)) -> StreamingResponse:
+async def completions(body: Completion, request: Request, _caller: str = Depends(auth)) -> StreamingResponse:
     """The answer as OpenAI-style stream chunks. While the generation waits for its turn or the model reads the
-    prompt, a comment line is sent every HEARTBEAT seconds. A failure after the start is a `data: {"error": ...}`
-    line, since the status line has already been sent."""
+    prompt, a comment line is sent every MODEL_HEARTBEAT seconds. A failure after the start is a `data: {"error": ...}`
+    line, since the status line has already been sent. A caller that stops reading says so with POST
+    /model/cancel (AgentModel does), and the generation is given up, so the one queue is not held by an answer
+    nobody will read; a disconnect that is noticed here has the same effect."""
     if not model.configured:
         raise HTTPException(status_code=503, detail="no language model is configured")
     messages = with_role_prompt(body.messages, body.role)
     q: queue.Queue = queue.Queue()
+    gone = threading.Event()                 # set when the caller stopped reading: the generation is given up
+    if body.id:
+        running[body.id] = gone
 
     def work() -> None:
         try:
-            for piece in generate(messages, body.temperature, body.max_tokens, body.response_format is not None):
+            for piece in generate(messages, body.temperature, body.max_tokens, body.response_format is not None,
+                                  gone):
                 q.put(piece)
         except ModelUnavailable as e:
             log.warning("model unavailable: %s", e)
             q.put(e)
         finally:
+            running.pop(body.id or "", None)
             q.put(None)
 
     threading.Thread(target=work, name="completion", daemon=True).start()
 
-    def chunks() -> Iterator[str]:
-        while True:
-            try:
-                item = q.get(timeout=HEARTBEAT)
-            except queue.Empty:
-                yield ": waiting\n\n"
-                continue
-            if item is None:
-                yield "data: [DONE]\n\n"
-                return
-            if isinstance(item, ModelUnavailable):
-                yield f"data: {json.dumps({'error': {'message': 'the model is unavailable'}})}\n\n"
-                return
-            yield f"data: {json.dumps({'choices': [{'delta': {'content': item}}]})}\n\n"
+    async def chunks() -> AsyncIterator[str]:
+        try:
+            while True:
+                if await request.is_disconnected():      # asked, not assumed: the caller closed the connection
+                    return
+                try:
+                    item = await run_in_threadpool(q.get, True, MODEL_HEARTBEAT)
+                except queue.Empty:
+                    yield ": waiting\n\n"
+                    continue
+                if item is None:
+                    yield "data: [DONE]\n\n"
+                    return
+                if isinstance(item, ModelUnavailable):
+                    yield f"data: {json.dumps({'error': {'message': 'the model is unavailable'}})}\n\n"
+                    return
+                yield f"data: {json.dumps({'choices': [{'delta': {'content': item}}]})}\n\n"
+        finally:                             # finished, or cancelled because the caller disconnected: either way
+            gone.set()                       # the generation stops (an async generator is closed at once)
 
     return StreamingResponse(chunks(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Model": model.model})
+
+
+@app.post("/model/cancel")
+def cancel_completion(body: CancelIn, _caller: str = Depends(auth)) -> dict:
+    """Give up a generation started with this id: it leaves the queue, or stops at the next piece of text.
+    The caller sends this when it stops reading an answer (its own reader went away), because a closed connection
+    alone is not noticed reliably here."""
+    gone = running.get(body.id)
+    if gone is not None:
+        gone.set()
+    return {"cancelled": gone is not None}
 
 
 # ------------------------------------------------------------------ scheduler

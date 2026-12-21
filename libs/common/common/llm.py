@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from collections.abc import Iterator
 
 import httpx
@@ -159,13 +160,29 @@ class AgentModel:
 
     def stream(self, messages: list[dict], temperature: float = 0.2, max_tokens: int = 2048,
                json_mode: bool = False, heartbeats: bool = False) -> Iterator[str]:
-        """Yield the answer's text; with heartbeats, "" while the agent says it is still waiting or working."""
-        req = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens, "stream": True}
+        """Yield the answer's text; with heartbeats, "" while the agent says it is still waiting or working.
+        Stopping early (closing this generator, or an error) tells the agent to give the generation up, so an
+        answer nobody reads does not keep the one model busy."""
+        req = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens, "stream": True,
+               "id": uuid.uuid4().hex}
         if json_mode:
             req["response_format"] = {"type": "json_object"}
         if self.role:
             req["role"] = self.role
-        yield from read_stream(self._http, req, "the agent service", heartbeats=heartbeats)
+        finished = False
+        try:
+            yield from read_stream(self._http, req, "the agent service", heartbeats=heartbeats)
+            finished = True
+        finally:
+            if not finished:
+                self.cancel(req["id"])
+
+    def cancel(self, generation_id: str) -> None:
+        """Best effort: the agent may be gone, and then there is nothing to cancel."""
+        try:
+            self._http.post("/cancel", json={"id": generation_id}, timeout=5)
+        except httpx.HTTPError:
+            return
 
     def close(self) -> None:
         if self._http is not None:

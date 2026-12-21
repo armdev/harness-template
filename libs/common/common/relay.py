@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 
+import anyio
 import httpx
 from fastapi import HTTPException, Response
 from fastapi.responses import StreamingResponse
@@ -44,7 +45,8 @@ async def relay(client: SignedClient, method: str, path: str, service: str, **kw
         except httpx.HTTPError as e:
             log.warning("upstream %s stream broke off: %s", service, type(e).__name__)
         finally:                                          # also when our client disconnects (the task is cancelled)
-            await cm.__aexit__(None, None, None)
+            with anyio.CancelScope(shield=True):          # a cancelled task cannot await: without the shield the
+                await cm.__aexit__(None, None, None)      # upstream would stay open and keep working for nobody
 
     return StreamingResponse(chunks(), status_code=upstream.status_code, media_type=media,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
