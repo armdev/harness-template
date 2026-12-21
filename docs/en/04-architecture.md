@@ -104,6 +104,10 @@ flowchart LR
     chat -.->|OpenAI-compatible| llm[(LLM<br/>Ollama or hosted)]
     gw -->|signed Ed25519| planner[planner<br/>tasks · meetings · plans]
     planner -.->|re-plan| llm
+    gw -->|signed · streamed| agent[agent<br/>roles · step loop]
+    agent -.->|OpenAI-compatible| llm
+    agent -->|JSON-RPC| mcp[mcp<br/>tool catalogue]
+    mcp -->|signed GET| search & content & kg & planner
     planner -->|planner_svc · schema planner| pg
     content -->|content.post.created| kafka[(Kafka<br/>KRaft)]
     kafka -->|consumer group 'search'| search
@@ -113,19 +117,21 @@ flowchart LR
     search -->|search_svc · schema search| pg
     notify -->|notify_svc · schema notify| pg
     kg -->|bolt · Author-WROTE-Post-TAGGED-Tag| neo[(Neo4j)]
-    prom[Prometheus] -.->|scrape /metrics| web & gw & content & search & notify & kg & chat & planner
+    prom[Prometheus] -.->|scrape /metrics| web & gw & content & search & notify & kg & chat & planner & agent & mcp
 ```
 
 | Service | Responsibility | Exposed | Data | Trusts |
 |---|---|---|---|---|
 | web | rag-web portal: serves the browser client (analyze, search, graph explorer, write) and forwards its `/api/*` calls to the gateway | host `:8081` | — | (public) |
 | gateway | public HTTP API; validates and forwards; holds no data | host `:8080` | — | (public) |
-| content | creates, reads and lists posts (with tags); publishes `content.post.created` | internal `:8000` | `content.posts` (role `content_svc`) | gateway, chat |
-| search | indexes events; full-text search with author and tag filters | internal `:8000` | `search.documents` (role `search_svc`) | gateway, chat |
+| content | creates, reads and lists posts (with tags); publishes `content.post.created` | internal `:8000` | `content.posts` (role `content_svc`) | gateway, chat, mcp |
+| search | indexes events; full-text search with author and tag filters | internal `:8000` | `search.documents` (role `search_svc`) | gateway, chat, mcp |
 | notify | records one notification per new post (stand-in for e-mail); lists them | internal `:8000` | `notify.outbox` (role `notify_svc`) | gateway |
-| graph | knowledge graph of authors, posts and tags; related posts, tag neighbourhoods, tagged posts, overview | internal `:8000` | Neo4j (`Author`, `Post`, `Tag`; schema in `db/graph`) | gateway, chat |
+| graph | knowledge graph of authors, posts and tags; related posts, tag neighbourhoods, tagged posts, overview | internal `:8000` | Neo4j (`Author`, `Post`, `Tag`; schema in `db/graph`) | gateway, chat, mcp |
 | chat | answers questions: search → graph → content → model, citing `[#id]`, streamed (SSE); sources only without a model | internal `:8000` | — (calls a model at `CHAT_LLM_URL`) | gateway |
-| planner | employees, Jira-style tasks, meetings; task priority with reasons, week plans around meetings, model re-plan checked by the rules, work graph ([details](08-planner.md)) | internal `:8000` | `planner.employees`, `tasks`, `meetings` (role `planner_svc`) | gateway |
+| planner | employees, Jira-style tasks, meetings; task priority with reasons, week plans around meetings, model re-plan checked by the rules, work graph ([details](08-planner.md)) | internal `:8000` | `planner.employees`, `tasks`, `meetings` (role `planner_svc`) | gateway, mcp |
+| agent | runs a role (`agents/roles/*.yaml`): the model picks tools step by step, then answers; streamed ([details](09-agents.md)) | internal `:8000` | — (role files; calls a model) | gateway |
+| mcp | the tools agents may use (`agents/tools.yaml`) over JSON-RPC in MCP's shape; each tool is one checked, read-only call | internal `:8000` | — (catalogue file) | agent |
 
 ### Cross-cutting decisions
 
@@ -156,7 +162,9 @@ flowchart TB
     sk --> gw[gateway]
     sk & gi & ki -->|completed| kg
     content & search & kg -->|healthy| chat[chat]
-    content & search & notify & kg & chat & planner -->|healthy| gw
+    content & search & kg & planner -->|healthy| mcp[mcp]
+    mcp -->|healthy| agent[agent]
+    content & search & notify & kg & chat & planner & agent -->|healthy| gw
     gw -->|healthy| web[web]
 ```
 

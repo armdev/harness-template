@@ -175,3 +175,19 @@ svg .edge.depends_on { stroke-dasharray: 5 3; stroke: var(--muted); } svg .edge.
 .legend .le::before { background: var(--person); } .legend .sb::before { background: var(--blocker); } .legend .sc::before { background: var(--critical); }
 .legend .sm::before { background: var(--major); } .legend .sn::before { background: var(--minor); }
 .chip.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+
+/* ------------------------------------------------------------------ Agents */
+.g-agents { grid-template-columns: 300px minmax(0, 1fr); align-items: start; } @media (max-width: 900px) { .g-agents { grid-template-columns: 1fr; } }
+a.role { display: block; color: var(--ink); margin-bottom: 10px; padding: 14px; } a.role:hover { text-decoration: none; border-color: var(--accent); }
+a.role.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); } a.role h2 { margin-bottom: 4px; }
+a.role .m { color: var(--muted); font-size: 13px; margin: 0; }
+.chip.tool { background: var(--code); color: var(--ink); font-family: ui-monospace, monospace; font-size: 12px; }
+.trace { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.trace li { padding-left: 24px; position: relative; overflow-wrap: anywhere; }
+.trace li::before { content: "◐"; position: absolute; left: 0; color: var(--accent); }
+.trace li.ok::before { content: "✔"; color: var(--ok); } .trace li.bad::before { content: "✘"; color: var(--bad); }
+.trace code { font-size: 12.5px; background: var(--code); padding: 1px 5px; border-radius: 5px; }
+.trace details { margin-top: 4px; } .trace summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.trace pre { margin: 6px 0 0; padding: 10px; background: var(--code); border-radius: 8px; font-size: 12px; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+.trace .m { color: var(--muted); font-size: 13px; }
+.answer { border-left: 4px solid var(--accent); } .answer p { margin: 0 0 8px; } .answer ul { margin: 4px 0 8px; padding-left: 20px; }

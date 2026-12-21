@@ -103,6 +103,10 @@ flowchart LR
     chat -.->|"OpenAI-совместимый"| llm[("LLM<br/>Ollama или внешний")]
     gw -->|"подпись Ed25519"| planner["planner<br/>задачи · встречи · планы"]
     planner -.->|"перепланирование"| llm
+    gw -->|"подпись · поток"| agent["agent<br/>роли · цикл шагов"]
+    agent -.->|"OpenAI-совместимый"| llm
+    agent -->|"JSON-RPC"| mcp["mcp<br/>каталог инструментов"]
+    mcp -->|"подписанный GET"| search & content & kg & planner
     planner -->|"planner_svc · схема planner"| pg
     content -->|content.post.created| kafka[("Kafka<br/>KRaft")]
     kafka -->|"consumer group search"| search
@@ -112,19 +116,21 @@ flowchart LR
     search -->|"search_svc · схема search"| pg
     notify -->|"notify_svc · схема notify"| pg
     kg -->|"bolt · Author-WROTE-Post-TAGGED-Tag"| neo[(Neo4j)]
-    prom[Prometheus] -.->|"scrape /metrics"| web & gw & content & search & notify & kg & chat & planner
+    prom[Prometheus] -.->|"scrape /metrics"| web & gw & content & search & notify & kg & chat & planner & agent & mcp
 ```
 
 | Сервис | Ответственность | Доступ | Данные | Доверяет |
 |---|---|---|---|---|
 | web | портал rag-web: отдаёт браузерный клиент (анализ, поиск, обозреватель графа, публикация) и проксирует его вызовы `/api/*` в gateway | хост `:8081` | — | (публичный) |
 | gateway | публичный HTTP API; валидирует и проксирует; данных не хранит | хост `:8080` | — | (публичный) |
-| content | создаёт, читает и перечисляет посты (с тегами); публикует `content.post.created` | внутренний `:8000` | `content.posts` (роль `content_svc`) | gateway, chat |
-| search | индексирует события; полнотекстовый поиск с фильтрами по автору и тегу | внутренний `:8000` | `search.documents` (роль `search_svc`) | gateway, chat |
+| content | создаёт, читает и перечисляет посты (с тегами); публикует `content.post.created` | внутренний `:8000` | `content.posts` (роль `content_svc`) | gateway, chat, mcp |
+| search | индексирует события; полнотекстовый поиск с фильтрами по автору и тегу | внутренний `:8000` | `search.documents` (роль `search_svc`) | gateway, chat, mcp |
 | notify | записывает одно уведомление на каждый новый пост (замена e-mail); выдаёт их список | внутренний `:8000` | `notify.outbox` (роль `notify_svc`) | gateway |
-| graph | граф знаний авторов, постов и тегов; связанные посты, окрестность тега, посты тега, обзор | внутренний `:8000` | Neo4j (`Author`, `Post`, `Tag`; схема в `db/graph`) | gateway, chat |
+| graph | граф знаний авторов, постов и тегов; связанные посты, окрестность тега, посты тега, обзор | внутренний `:8000` | Neo4j (`Author`, `Post`, `Tag`; схема в `db/graph`) | gateway, chat, mcp |
 | chat | отвечает на вопросы: search → graph → content → модель, со ссылками `[#id]`, потоком (SSE); без модели — только источники | внутренний `:8000` | — (вызывает модель по `CHAT_LLM_URL`) | gateway |
-| planner | сотрудники, задачи в стиле Jira, встречи; приоритет задач с причинами, план недели вокруг встреч, перепланирование моделью с проверкой правилами, граф работы ([подробно](08-planner.md)) | внутренний `:8000` | `planner.employees`, `tasks`, `meetings` (роль `planner_svc`) | gateway |
+| planner | сотрудники, задачи в стиле Jira, встречи; приоритет задач с причинами, план недели вокруг встреч, перепланирование моделью с проверкой правилами, граф работы ([подробно](08-planner.md)) | внутренний `:8000` | `planner.employees`, `tasks`, `meetings` (роль `planner_svc`) | gateway, mcp |
+| agent | запускает роль (`agents/roles/*.yaml`): модель шаг за шагом выбирает инструменты, затем отвечает; потоком ([подробно](09-agents.md)) | внутренний `:8000` | — (файлы ролей; вызывает модель) | gateway |
+| mcp | инструменты для агентов (`agents/tools.yaml`) по JSON-RPC в формате MCP; каждый инструмент — один проверенный вызов только на чтение | внутренний `:8000` | — (файл каталога) | agent |
 
 ### Сквозные решения
 
@@ -155,7 +161,9 @@ flowchart TB
     sk --> gw[gateway]
     sk & gi & ki -->|completed| kg
     content & search & kg -->|healthy| chat[chat]
-    content & search & notify & kg & chat & planner -->|healthy| gw
+    content & search & kg & planner -->|healthy| mcp[mcp]
+    mcp -->|healthy| agent[agent]
+    content & search & notify & kg & chat & planner & agent -->|healthy| gw
     gw -->|healthy| web[web]
 ```
 

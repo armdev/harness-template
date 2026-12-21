@@ -160,3 +160,43 @@ groups:
         for: 10m
         labels: { severity: ticket }
         annotations: { summary: "planner: p95 latency above 500 ms (the model-backed re-plan is excluded: it waits for the model)" }
+  - name: mcp
+    rules:
+      - alert: McpDown
+        expr: up{job="mcp"} == 0
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "mcp is not being scraped" }
+      - alert: McpHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="mcp",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total{job="mcp"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "mcp: more than 5% of requests fail" }
+      - alert: McpHighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="mcp"}[5m]))) > 0.5
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "mcp: p95 latency above 500 ms (a tool call is one GET to a service)" }
+  - name: agent
+    rules:
+      - alert: AgentDown
+        expr: up{job="agent"} == 0
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "agent is not being scraped" }
+      - alert: AgentHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="agent",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total{job="agent"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "agent: more than 5% of requests fail" }
+      - alert: AgentHighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="agent",route!="/roles/{name}/run"}[5m]))) > 0.5
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "agent: p95 latency above 500 ms (runs are excluded: they wait for the model)" }

@@ -775,8 +775,92 @@ async function pagePerson(handle, q) {
   planGraph(document.getElementById("plan-graph"), g);
 }
 
+// ------------------------------------------------------------------ Agents (roles that work with tools)
+async function pageAgents(arg) {
+  const [list, catalogue] = await Promise.all([get("/agents"), get("/agents/tools")]);
+  const roles = list.roles;
+  if (!roles.length) {
+    view.innerHTML = `<div class="card"><h1>Agents</h1><p class="sub">No roles yet. A role is one file in <code>agents/roles/</code>; see <code>agents/README.md</code>.</p>
+      ${list.problems.map(p => `<p class="error">${esc(p)}</p>`).join("")}</div>`;
+    return;
+  }
+  const role = roles.find(r => r.name === arg) || roles[0];
+  const tool = name => catalogue.tools.find(t => t.name === name);
+  const m = list.model;
+  view.innerHTML = `<h1>Agents</h1><p class="sub">Each agent is a role: who it is, which tools it may use, how many steps it gets.
+      It works in steps (the model picks a tool, reads the result, decides again) and then answers.
+      ${m.configured ? `<span class="chip ok">${esc(m.name)}</span>` : `<span class="chip score">no model: tool results only</span>`}</p>
+    ${list.problems.map(p => `<p class="error">role file skipped: ${esc(p)}</p>`).join("")}
+    <div class="grid g-agents"><div class="roles">${roles.map(r => `<a class="card role${r.name === role.name ? " on" : ""}" href="#/agents/${encodeURIComponent(r.name)}">
+        <h2>${esc(r.title)}</h2><p class="m">${esc(r.description)}</p></a>`).join("")}
+        <p class="hint">Add a role: one YAML file in <code>agents/roles/</code>. No restart needed.</p></div>
+      <div><div class="card"><h2>${esc(role.title)} <span class="hint">${esc(role.name)} · up to ${role.max_steps} steps</span></h2>
+          <p>${role.tools.map(t => `<span class="chip tool" title="${esc((tool(t) || {}).description || "not in the catalogue")}">${esc(t)}</span>`).join("")}</p>
+          ${role.missing_tools.length ? `<p class="error">unknown tools: ${role.missing_tools.map(esc).join(", ")}</p>` : ""}
+          <form id="af" class="row"><input class="grow" name="input" maxlength="2000" required placeholder="${esc(role.examples[0] || "Ask this agent…")}">
+            <button class="primary">Run</button><button type="button" id="astop" hidden>Stop</button></form>
+          <div class="row hints">${role.examples.map(e => `<button type="button" class="sugg small-btn">${esc(e)}</button>`).join("")}</div></div>
+        <div id="arun"></div></div></div>`;
+  const form = document.getElementById("af"), out = document.getElementById("arun"), stop = document.getElementById("astop");
+  const run = form.querySelector("button.primary");
+  view.querySelectorAll(".hints .sugg").forEach(b => { b.onclick = () => { form.input.value = b.textContent; form.requestSubmit(); }; });
+
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const text = form.input.value.trim();
+    if (!text || activeStream) return;
+    const state = { steps: [], answer: null, done: null, error: null, thinking: true };
+    const draw = () => {
+      out.innerHTML = `<div class="card"><h2>Steps</h2><ol class="trace">${state.steps.map(s => `<li class="${s.ok === false ? "bad" : s.ok ? "ok" : "run"}">
+            <b>${esc(s.name)}</b> <code>${esc(JSON.stringify(s.arguments))}</code>
+            ${s.text === undefined ? "" : `<details><summary>${s.ok ? "result" : "error"} · ${nf.format(s.text.length)} characters</summary><pre>${esc(s.text)}</pre></details>`}</li>`).join("")}
+          ${state.thinking ? `<li class="run"><span class="typing"><i></i><i></i><i></i></span> <span class="m">${state.steps.length ? "reading the result…" : "thinking…"}</span></li>` : ""}</ol>
+          ${state.steps.length || state.thinking ? "" : `<p class="empty">no tool was needed</p>`}</div>
+        ${state.answer === null ? "" : `<div class="card answer"><h2>Answer</h2><div class="bubble-text">${renderAnswer(state.answer, cited(state))}</div>
+          ${state.done ? `<p class="hint">${state.done.source === "model" ? `${esc(state.done.model)} · ${state.done.steps} step(s)` : "no model answered: these are the tool results"} ·
+            ${state.done.seconds} s${state.done.note ? ` · ${esc(state.done.note)}` : ""}</p>` : ""}</div>`}
+        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}`;
+    };
+    const controller = new AbortController();
+    activeStream = controller; run.disabled = true; stop.hidden = false; draw();
+    stop.onclick = () => controller.abort();
+    try {
+      const r = await fetch(`/api/agents/${encodeURIComponent(role.name)}/run`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: text }), signal: controller.signal });
+      if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(typeof b.detail === "string" ? b.detail : r.statusText); }
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf = parseEvents(buf + dec.decode(value, { stream: true }), (name, data) => {
+          if (name === "step") state.thinking = true;
+          else if (name === "tool") { state.steps.push({ name: data.name, arguments: data.arguments }); state.thinking = false; }
+          else if (name === "result") { Object.assign(state.steps[state.steps.length - 1], { ok: data.ok, text: data.text }); state.thinking = true; }
+          else if (name === "answer") { state.answer = data.text; state.thinking = false; }
+          else if (name === "done") state.done = data;
+          else if (name === "error") state.error = data.detail;
+          if (out.isConnected) draw();
+        });
+      }
+    } catch (e) { state.error = e.name === "AbortError" ? "stopped" : e.message; }
+    finally {
+      state.thinking = false;
+      if (activeStream === controller) activeStream = null;
+      if (out.isConnected) { run.disabled = false; stop.hidden = true; draw(); }
+    }
+  };
+}
+
+// Posts a run saw in its tool results: [#id] in the answer links only to those.
+function cited(state) {
+  const ids = new Set();
+  for (const s of state.steps) for (const m of (s.text || "").matchAll(/"id":(\d+)/g)) ids.add(+m[1]);
+  return [...ids].map(id => ({ id }));
+}
+
 // ------------------------------------------------------------------ router
-const routes = { "": pageAnalyze, search: pageSearch, write: pageWrite, post: pagePost, tag: pageTag, author: pageAuthor, graph: pageGraph, chat: pageChat, plan: pagePlan };
+const routes = { "": pageAnalyze, search: pageSearch, write: pageWrite, post: pagePost, tag: pageTag, author: pageAuthor, graph: pageGraph, chat: pageChat, plan: pagePlan, agents: pageAgents };
 
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");

@@ -10,7 +10,9 @@ client ──HTTP──> gateway <───────────────�
                     ├─────signed──────────────────────────────────────────────┼──> notify
                     ├─────signed──────────────────────────────────────────────└──> graph
                     ├─signed─> chat ──signed──> search, graph, content (retrieval) ──> LLM (OpenAI-compatible)
-                    └─signed─> planner (employees, tasks, meetings; week plans) ──> LLM (re-plan)
+                    ├─signed─> planner (employees, tasks, meetings; week plans) ──> LLM (re-plan)
+                    └─signed─> agent (roles: agents/roles/*.yaml) ──> LLM; ──signed──> mcp (tools: agents/tools.yaml)
+                                                        mcp ──signed──> search, content, graph, planner (read-only)
         content, search, notify, planner ─ postgres: one role and schema each (content_svc/content, search_svc/search,
                                   notify_svc/notify, planner_svc/planner)
         graph ─ neo4j: (:Author)-[:WROTE]->(:Post)-[:TAGGED]->(:Tag); its schema in db/graph (graph-init)
@@ -19,6 +21,8 @@ client ──HTTP──> gateway <───────────────�
 ## Structure you must preserve
 - One service per directory under `services/`; shared code only in `libs/common`.
 - A language model is an external endpoint, called only through `common.llm` (never a raw HTTP client in a service).
+- An agent is a role file (`agents/roles/<name>.yaml`) on the generic executor in `services/agent`; a tool is an
+  entry in `agents/tools.yaml` served by `services/mcp`. A new agent or tool is a file change, not a new service.
 - Service-to-service calls are signed (Ed25519, `common.service_auth`). A callee accepts only the callers
   listed in its `TRUSTED_CALLERS`. New call = `SignedClient` + callee's `TRUSTED_CALLERS` + key in `service-keys`.
 - Each service has its own database role (`<name>_svc`) and schema. Schema changes go only into `db/migrations`
@@ -36,6 +40,7 @@ client ──HTTP──> gateway <───────────────�
 | new or changed endpoint | `harness/skills/new-endpoint/SKILL.md` |
 | schema change, new role | `harness/skills/db-migration/SKILL.md` |
 | new event / producer / consumer | `harness/skills/new-topic/SKILL.md` |
+| new agent role, or a new tool for agents | `agents/README.md` |
 | a sensor failed, or before you say "done" | `harness/skills/harness-report/SKILL.md` |
 | change the harness itself (only when asked) | `harness/skills/harness-steer/SKILL.md` |
 
