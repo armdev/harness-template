@@ -257,8 +257,11 @@ store, so a captured request can be replayed inside the skew window (internal ne
 
 - JSON log lines on stdout: `ts, level, service, logger, msg, request_id[, exc]`; level from `LOG_LEVEL`;
   uvicorn access log disabled.
-- Middleware: request id from `X-Request-ID` or a new UUID, echoed in the response; metrics per *route
-  template* (`/api/posts/{post_id}`, unmatched → `unmatched`); `/metrics` and `/healthz` excluded.
+- Middleware (`Observe`, plain ASGI): request id from `X-Request-ID` or a new UUID, echoed in the response;
+  metrics per *route template* (`/api/posts/{post_id}`, unmatched → `unmatched`); `/metrics` and `/healthz`
+  excluded. It only watches the messages go by and does not stand between the application and its response
+  stream, so a client that disconnects is seen by the application at once (a streamed answer is then cancelled).
+  Latency is the time to the response's first byte, also for a streamed response.
 - `http_requests_total{service,method,route,status}` (counter),
   `http_request_duration_seconds{service,method,route}` (histogram).
 - `GET /healthz` → `{"status":"ok","service":…}`; `GET /metrics` → Prometheus text format.

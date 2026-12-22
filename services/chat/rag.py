@@ -1,7 +1,7 @@
 """The fixed retrieval pipeline behind a chat answer, as pure functions: no I/O, so each step is testable.
 
   question → keywords → search (OR of the keywords) → graph (neighbours of the best hits) → content (full text)
-           → prompt with the numbered posts → model → answer citing [#id]
+           → the numbered posts → model (through the agent service, with the `chat` role's prompt) → answer [#id]
 """
 from __future__ import annotations
 
@@ -19,13 +19,9 @@ STOPWORDS = frozenset({
     "stuff", "much", "many", "very", "really",
 })
 
-SYSTEM_PROMPT = """You are the assistant of a knowledge base of short posts. Answer the user's question using only \
-the posts below. Cite every post you use as [#id] right after the sentence it supports, for example [#12]. If the \
-posts do not contain the answer, say so in one sentence and suggest what to search for instead. Never invent posts, \
-authors or facts. Be concise: a few sentences or a short list.
-
-Posts:
-"""
+# The instructions to the model are the `chat` role (agents/roles/chat.yaml), which the agent service puts in front
+# of this: here is only the data.
+POSTS_HEADER = "Posts:\n"
 
 MAX_BODY_CHARS = 1500           # per post in the prompt; the posts are short, this bounds a pathological one
 MAX_HISTORY = 8                 # earlier turns sent to the model with the new question
@@ -75,8 +71,9 @@ def context_block(sources: list[dict]) -> str:
 
 
 def build_messages(history: list[dict], sources: list[dict]) -> list[dict]:
-    """System prompt with the numbered posts, then the conversation (latest MAX_HISTORY turns)."""
-    return [{"role": "system", "content": SYSTEM_PROMPT + context_block(sources)}, *history[-MAX_HISTORY:]]
+    """The numbered posts as the system message (the role's prompt is added in front by the agent service), then
+    the conversation (latest MAX_HISTORY turns)."""
+    return [{"role": "system", "content": POSTS_HEADER + context_block(sources)}, *history[-MAX_HISTORY:]]
 
 
 def citations(answer: str, sources: list[dict]) -> list[int]:

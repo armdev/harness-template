@@ -9,10 +9,11 @@ client ──HTTP──> gateway <───────────────�
                     ├─────signed──────────────────────────────────────────────┼──> search
                     ├─────signed──────────────────────────────────────────────┼──> notify
                     ├─────signed──────────────────────────────────────────────└──> graph
-                    ├─signed─> chat ──signed──> search, graph, content (retrieval) ──> LLM (OpenAI-compatible)
-                    ├─signed─> planner (employees, tasks, meetings; week plans) ──> LLM (re-plan)
+                    ├─signed─> chat ──signed──> search, graph, content (retrieval); ──signed──> agent (the model)
+                    ├─signed─> planner (employees, tasks, meetings; week plans); ──signed──> agent (the model)
                     ├─signed─> accounts (users, passwords; issues tokens the gateway checks by public key)
-                    └─signed─> agent (roles: agents/roles/*.yaml) ──> LLM; ──signed──> mcp (tools: agents/tools.yaml)
+                    └─signed─> agent (roles: agents/roles/*.yaml) ──> LLM (OpenAI-compatible; the ONLY service that
+                               calls it); ──signed──> mcp (tools: agents/tools.yaml)
                                                         mcp ──signed──> search, content, graph, planner (reads; a write
                                                         only after a person approved it)
         content, search, notify, planner, agent, accounts ─ postgres: one role and schema each (content_svc/content, search_svc/search,
@@ -22,7 +23,9 @@ client ──HTTP──> gateway <───────────────�
 
 ## Structure you must preserve
 - One service per directory under `services/`; shared code only in `libs/common`.
-- A language model is an external endpoint, called only through `common.llm` (never a raw HTTP client in a service).
+- A language model is an external endpoint, called only through `common.llm` (never a raw HTTP client in a service),
+  and only by the `agent` service. Every other service uses `common.llm.AgentModel` (AGENT_URL/model), so all
+  generations wait in one queue. The wording of a fixed pipeline is a `kind: pipeline` role file, not code.
 - An agent is a role file (`agents/roles/<name>.yaml`) on the generic executor in `services/agent`; a tool is an
   entry in `agents/tools.yaml` served by `services/mcp`. A new agent or tool is a file change, not a new service.
   A tool that changes data is marked `writes: true`; the model only proposes such a call and a person approves it

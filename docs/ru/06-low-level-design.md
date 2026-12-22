@@ -262,8 +262,11 @@ sequenceDiagram
 
 - JSON-строки логов в stdout: `ts, level, service, logger, msg, request_id[, exc]`; уровень из `LOG_LEVEL`;
   access-лог uvicorn отключён.
-- Middleware: request id из `X-Request-ID` или новый UUID, возвращается в ответе; метрики по *шаблону маршрута*
-  (`/api/posts/{post_id}`, несовпавшие → `unmatched`); `/metrics` и `/healthz` исключены.
+- Middleware (`Observe`, обычный ASGI): request id из `X-Request-ID` или новый UUID, возвращается в ответе;
+  метрики по *шаблону маршрута* (`/api/posts/{post_id}`, несопоставленный → `unmatched`); `/metrics` и `/healthz`
+  исключены. Он только наблюдает за проходящими сообщениями и не встаёт между приложением и его потоком ответа,
+  поэтому отключение клиента приложение видит сразу (потоковый ответ тогда отменяется). Задержка — время до
+  первого байта ответа, в том числе для потокового ответа.
 - `http_requests_total{service,method,route,status}` (счётчик),
   `http_request_duration_seconds{service,method,route}` (гистограмма).
 - `GET /healthz` → `{"status":"ok","service":…}`; `GET /metrics` → текстовый формат Prometheus.

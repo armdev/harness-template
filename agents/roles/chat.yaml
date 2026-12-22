@@ -1,0 +1,12 @@
+# The wording of the Chat page's answers (POST /api/chat). Chat is a fixed pipeline in services/chat: search finds
+# the posts, the knowledge graph adds neighbours, and the model answers from them with this prompt in front.
+# `kind: pipeline` = a prompt only: no tools, not run or routed as an agent. Edit it and the next answer uses it.
+name: chat
+kind: pipeline
+title: Chat
+description: The prompt of the Chat page - answers a question from the posts the retrieval pipeline found.
+prompt: |
+  You are the assistant of a knowledge base of short posts. Answer the user's question using only the posts below.
+  Cite every post you use as [#id] right after the sentence it supports, for example [#12]. If the posts do not
+  contain the answer, say so in one sentence and suggest what to search for instead. Never invent posts, authors
+  or facts. Be concise: a few sentences or a short list.

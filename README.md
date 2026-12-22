@@ -96,7 +96,8 @@ one generation at a time and cached answers. Details: [Planner](docs/en/08-plann
 it may use, how many steps it gets); the tools are a catalogue in `agents/tools.yaml`, served by `mcp` over JSON-RPC.
 One generic executor runs every role: the model picks a tool, reads the result, decides again, then answers, and
 the portal shows each step. Agents remember the conversation, and a tool that changes data is only proposed: you
-approve or reject the exact change. A router picks the role when you don't (keywords first, then the model), and
+approve or reject the exact change. One service talks to the model, so chat answers, re-plans and agent steps
+wait in one queue. A router picks the role when you don't (keywords first, then the model), and
 `agents/schedules.yaml` runs roles in the background. Adding an agent is adding a file, with no rebuild or restart: see
 [`agents/README.md`](agents/README.md) and [Agents](docs/en/09-agents.md) ([по-русски](docs/ru/09-agents.md)).
 

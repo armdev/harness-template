@@ -104,6 +104,26 @@ Every run is stored. `done` (or the JSON answer) carries `run_id` and `conversat
 `conversation_id` with the next request and the role sees the last four turns of the conversation, including
 whether a proposed change was approved. A conversation belongs to one role.
 
+## Pipeline prompts
+
+Chat and the planner's re-plan are fixed pipelines in their own services: their steps are code, because they
+must stay fast and predictable. Their **wording** is here, as roles of `kind: pipeline`:
+
+```yaml
+name: chat
+kind: pipeline                   # a prompt only: no tools, not run or routed as an agent
+title: Chat
+description: The prompt of the Chat page.
+prompt: |
+  You are the assistant of a knowledge base of short posts. ...
+```
+
+Edit `roles/chat.yaml` or `roles/replan.yaml` and the next answer uses the new wording. The data (the posts, the
+tasks) and any answer format the code parses stay in the service. `GET /api/agents` lists them under `pipelines`.
+
+All of them use one model through the agent service, one generation at a time (`GET /api/agents/model` shows the
+model and how many are waiting).
+
 ## The router
 
 `POST /api/agents/run` takes a request without a role and picks one, cheapest way first:

@@ -15,8 +15,9 @@ import sys
 import time
 import uuid
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from starlette.datastructures import Headers, MutableHeaders
 
 REQUEST_ID_HEADER = "X-Request-ID"
 request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
@@ -47,26 +48,46 @@ def setup_logging(service: str) -> None:
     logging.getLogger("uvicorn.access").disabled = True   # the metrics middleware covers access
 
 
+class Observe:
+    """Request id, request count and latency for every HTTP request, as plain ASGI middleware.
+
+    It only watches the messages go by. It does not stand between the application and its response stream (as
+    `@app.middleware("http")` does), so a client that disconnects is seen by the application at once: a streamed
+    answer nobody reads any more is cancelled instead of being produced to the end.
+    Latency is the time to the response's first byte (its status line), also for a streamed response.
+    """
+
+    def __init__(self, app, service: str):
+        self.app, self.service = app, service
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        token = request_id.set(Headers(scope=scope).get(REQUEST_ID_HEADER) or uuid.uuid4().hex)
+        t0, seen = time.perf_counter(), {}
+
+        async def observed_send(message) -> None:
+            if message["type"] == "http.response.start":
+                seen["status"], seen["seconds"] = message["status"], time.perf_counter() - t0
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id.get() or ""
+            await send(message)
+
+        try:
+            await self.app(scope, receive, observed_send)
+        finally:
+            route = getattr(scope.get("route"), "path", "unmatched")
+            if route not in ("/metrics", "/healthz"):
+                REQUESTS.labels(self.service, scope["method"], route, str(seen.get("status", 500))).inc()
+                LATENCY.labels(self.service, scope["method"], route).observe(
+                    seen.get("seconds", time.perf_counter() - t0))
+            request_id.reset(token)
+
+
 def create_app(service: str, **fastapi_kwargs) -> FastAPI:
     setup_logging(service)
     app = FastAPI(title=service, **fastapi_kwargs)
-
-    @app.middleware("http")
-    async def observe(request: Request, call_next):
-        token = request_id.set(request.headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex)
-        t0 = time.perf_counter()
-        status = 500
-        try:
-            response = await call_next(request)
-            status = response.status_code
-            response.headers[REQUEST_ID_HEADER] = request_id.get() or ""
-            return response
-        finally:
-            route = getattr(request.scope.get("route"), "path", "unmatched")
-            if route not in ("/metrics", "/healthz"):
-                REQUESTS.labels(service, request.method, route, str(status)).inc()
-                LATENCY.labels(service, request.method, route).observe(time.perf_counter() - t0)
-            request_id.reset(token)
+    app.add_middleware(Observe, service=service)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

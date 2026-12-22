@@ -23,7 +23,9 @@ def test_shipped_roles_are_valid_and_use_only_catalogue_tools():
     catalogue, writing = {t["name"] for t in tools}, {t["name"] for t in tools if t.get("writes")}
     assert writing == {"set_task_status", "reassign_task"}
     assert not found["researcher"].allow_writes and found["task-desk"].allow_writes
-    for role in found.values():
+    pipelines = {n for n, r in found.items() if r.kind == "pipeline"}
+    assert pipelines == {"chat", "replan"} and all(found[n].prompt and not found[n].tools for n in pipelines)
+    for role in (r for r in found.values() if r.kind == "agent"):
         assert roles.missing_tools(role, catalogue) == [], role.name
         assert roles.unallowed_writes(role, writing) == [], f"{role.name}: uses a writing tool without allow_writes"
         assert role.examples and role.without_model, f"{role.name}: needs examples and a without_model plan"
@@ -37,6 +39,16 @@ def test_a_role_is_one_file_and_defaults_apply(tmp_path):
     assert role.card() == {"name": "helper", "title": "Helper", "description": "Helps.", "tools": ["search_posts"],
                            "max_steps": 4, "examples": [], "allow_writes": False, "route": []}
     assert roles.unallowed_writes(role, {"search_posts"}) == ["search_posts"]
+
+
+def test_a_pipeline_role_is_a_prompt_only(tmp_path):
+    (tmp_path / "summary.yaml").write_text("name: summary\nkind: pipeline\ntitle: S\ndescription: d\nprompt: Sum up.\n")
+    (tmp_path / "bad.yaml").write_text("name: bad\nkind: pipeline\ntitle: S\ndescription: d\nprompt: p\ntools: [x]\n")
+    (tmp_path / "odd.yaml").write_text("name: odd\nkind: robot\ntitle: S\ndescription: d\nprompt: p\ntools: [x]\n")
+    found, problems = roles.load(tmp_path)
+    assert list(found) == ["summary"] and found["summary"].kind == "pipeline" and found["summary"].tools == ()
+    assert "bad.yaml: a pipeline role is a prompt only; remove tools" in problems
+    assert any("odd.yaml: kind is one of" in p for p in problems)
 
 
 def test_broken_files_are_reported_and_the_rest_still_load(tmp_path):

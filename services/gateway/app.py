@@ -377,3 +377,10 @@ async def list_users() -> Response:
 async def create_user(body: Annotated[dict, Body(examples=[{"name": "anna", "password": "a long password",
                                                             "role": "member"}])]) -> Response:
     return await forward("accounts", "POST", "/users", json=body)
+
+
+@app.get("/api/agents/model", summary="The language model behind chat, the planner and the agents",
+         description="`name`, `configured`, `reachable`, `think` (reasoning on or off) and `waiting`: generations "
+                     "waiting for or using the model. One service talks to the model, so they run one at a time.")
+async def agent_model() -> Response:
+    return await forward("agent", "GET", "/model/status")

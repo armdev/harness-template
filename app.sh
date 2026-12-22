@@ -78,7 +78,7 @@ use_host_ollama() {
 
 # host_ollama_reachable — from inside the stack; a native Ollama on Linux listens on 127.0.0.1 only by default.
 host_ollama_reachable() {
-  "${DC[@]}" exec -T chat python -c "import os, urllib.request; urllib.request.urlopen(os.environ['CHAT_LLM_URL'].removesuffix('/v1') + '/api/tags', timeout=3)" >/dev/null 2>&1
+  "${DC[@]}" exec -T agent python -c "import os, urllib.request; urllib.request.urlopen(os.environ['AGENT_LLM_URL'].removesuffix('/v1') + '/api/tags', timeout=3)" >/dev/null 2>&1
 }
 
 smoke() {

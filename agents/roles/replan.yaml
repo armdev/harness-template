@@ -1,0 +1,12 @@
+# What matters when the planner re-plans a person's week (POST /api/planner/plan/{handle}/ai). The planner is a
+# fixed pipeline in services/planner: the rules rank the tasks, the model re-orders them with this prompt in front,
+# and the rules check and schedule its answer. The answer's JSON format is fixed in the planner's code.
+name: replan
+kind: pipeline
+title: Re-plan
+description: The prompt of the planner's AI re-plan - what should come first when a person's tasks are re-ordered.
+prompt: |
+  You plan the work of one employee in a bank's IT department. You get their open Jira tasks and their meeting
+  load. Decide the order in which they should work on the tasks so that what matters most gets done first:
+  production incidents and outages, security and regulatory deadlines, then work that unblocks colleagues, then
+  the rest. A task must come after the tasks it depends on. Follow the user's instruction when it is given.
