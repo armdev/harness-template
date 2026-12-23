@@ -64,7 +64,18 @@ POSTGRES_DB=$(env_value POSTGRES_DB air_harness)
 ADMIN_USER=$(env_value ADMIN_USER admin)
 ADMIN_PASSWORD=$(env_value ADMIN_PASSWORD admin-dev)
 AUTH_REQUIRED=$(env_value AUTH_REQUIRED false)
-MODEL_URL=$(env_value CHAT_LLM_URL http://ollama:11434/v1)
+# CHAT_LLM_URL set to nothing means "no model" (compose keeps an empty value), so empty is not the default here
+if [ -n "${CHAT_LLM_URL+set}" ]; then MODEL_URL=$CHAT_LLM_URL
+elif grep -qE '^[[:space:]]*CHAT_LLM_URL=' .env 2>/dev/null; then MODEL_URL=$(env_value CHAT_LLM_URL "")
+else MODEL_URL=http://ollama:11434/v1; fi
+
+json_string() {   # a value as a JSON string: backslash, quote and control characters escaped
+  local v=$1; v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/\\n}; v=${v//$'\t'/\\t}; v=${v//$'\r'/\\r}
+  printf '"%s"' "$v"
+}
+shell_quoted() {  # a value as one shell word, safe to paste
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
 
 setting() {   # setting NAME DEFAULT [NOTE] → one line: the variable, its value in effect, where it comes from
   local v; v=$(env_value "$1" "$2")
@@ -109,11 +120,13 @@ print_urls() {
     printf '  %-26s %s\n' "Console (web UI)" "${DIM}not running (./run.sh --console or make console)${N}"
   fi
 
-  printf '\n%sSign in%s %s(user name and password)%s\n' "$B" "$N" "$DIM" "$N"
+  printf '\n%sSign in%s %s(the first administrator, as configured)%s\n' "$B" "$N" "$DIM" "$N"
   printf '  %-26s %s%s%s  user %s%s%s  password %s%s%s\n' "Web portal, Sign in" "$C" "http://$HOST:$WEB_PORT" "$N" \
     "$B" "$ADMIN_USER" "$N" "$B" "$ADMIN_PASSWORD" "$N"
+  printf '  %-26s %s\n' "" "${DIM}used once, when the first user is created: a password changed since then, or users that existed${N}"
+  printf '  %-26s %s\n' "" "${DIM}before ADMIN_PASSWORD was set, are not shown here${N}"
   printf '  %-26s %s\n' "  the same over the API" \
-    "curl -X POST $API/api/auth/login -H 'content-type: application/json' -d '{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}'"
+    "curl -X POST $API/api/auth/login -H 'content-type: application/json' -d $(shell_quoted "{\"username\":$(json_string "$ADMIN_USER"),\"password\":$(json_string "$ADMIN_PASSWORD")}")"
   printf '  %-26s %s\n' "  then" "send the returned token as  Authorization: Bearer <token>"
   if [ "$AUTH_REQUIRED" = true ]; then
     printf '  %-26s %s\n' "Sign-in is required" "every /api call needs a token (AUTH_REQUIRED=true)"
@@ -144,13 +157,17 @@ print_urls() {
   setting AUTH_REQUIRED false "true: every /api call needs a sign-in"
   setting ADMIN_USER admin "first administrator"
   setting TOKEN_TTL_HOURS 8 "how long a sign-in lasts"
-  setting CHAT_LLM_URL http://ollama:11434/v1 "model for chat, planner and agents"
+  if [ -n "$MODEL_URL" ]; then setting CHAT_LLM_URL http://ollama:11434/v1 "model for chat, planner and agents"
+  else printf '  %-26s %-34s %s%s%s\n' CHAT_LLM_URL "(empty)" "$DIM" "set by you · no model: chat lists sources, the planner uses its rules" "$N"; fi
   setting CHAT_MODEL qwen3:8b "its model name"
   setting DATA_DIR /var/tmp/air-harness "where data is kept"
-  if running agent && command -v curl >/dev/null; then
-    case "$(curl -fsS -m 3 "$API/api/agents/model" 2>/dev/null)" in
+  if running agent && command -v curl >/dev/null && [ -n "$MODEL_URL" ]; then
+    local state; state=$(curl -sS -m 3 -w '\n%{http_code}' "$API/api/agents/model" 2>/dev/null)
+    case "$state" in
       *'"reachable":true'*) printf '  %-26s %s\n' "Model" "${G}answering${N} at $MODEL_URL" ;;
-      *) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at ${MODEL_URL:-(none set)}: chat lists sources, the planner uses its rules (./run.sh --llm starts one)" ;;
+      *$'\n'401) printf '  %-26s %s\n' "Model" "its state needs a sign-in (AUTH_REQUIRED=true): see the portal, or GET $API/api/agents/model with a token" ;;
+      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (./run.sh --llm starts one)" ;;
+      *) printf '  %-26s %s\n' "Model" "${Y}state unknown${N}: the API did not answer" ;;
     esac
   fi
 
