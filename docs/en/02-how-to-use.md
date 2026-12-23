@@ -18,7 +18,7 @@ Every setting has a default. To change one: `cp .env.example .env` and edit (`./
 ./run.sh --check    # … then the harness: selftest, fast loop, unit + contract suite
 ./run.sh --full     # … --check plus the pipeline stage (search eval, alert rules) — what CI runs
 ./run.sh --llm      # also start a local LLM (Ollama) for the review agent
-./run.sh --urls     # status and URLs of a running stack
+./run.sh --urls     # status, URLs, sign-in, database passwords and settings in effect (also: make urls; make up prints it)
 ./run.sh --down     # stop (data in DATA_DIR is kept; `make purge` deletes it)
 ```
 
