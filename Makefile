@@ -7,7 +7,7 @@ export HARNESS_GID := $(shell id -g)
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help up up-observability down ps logs build test contract seed eval llm clean purge adoption-test
+.PHONY: help up up-observability urls down ps logs build test contract seed eval llm clean purge adoption-test
 
 help:                    ## list targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-22s %s\n", $$1, $$2}'
@@ -16,11 +16,16 @@ build:                   ## build all images (application, tools, harness)
 	$(COMPOSE) --profile tools build
 	$(COMPOSE) -f docker-compose.yml -f compose.harness.yml --profile harness build harness
 
-up:                      ## start the stack and wait until every service is healthy
+up:                      ## start the stack, wait until every service is healthy, print the URLs and sign-in
 	$(COMPOSE) up -d --build --wait
+	@[ "$(URLS)" = 0 ] || ./run.sh --urls
 
 up-observability:        ## stack + Prometheus on :9090
 	$(COMPOSE) --profile observability up -d --build --wait
+	@[ "$(URLS)" = 0 ] || ./run.sh --urls
+
+urls:                    ## URLs, sign-in, database passwords and settings of the running stack
+	@./run.sh --urls
 
 down:                    ## stop the stack (data in DATA_DIR is kept)
 	$(COMPOSE) --profile observability --profile local-llm down --remove-orphans

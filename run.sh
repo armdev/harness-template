@@ -6,7 +6,7 @@
 #   ./run.sh --full        ... --check plus the pipeline stage (eval, alert rules)
 #   ./run.sh --llm         also start the local LLM (Ollama) and pull LLM_MODEL: review agent and rag-web Chat
 #   ./run.sh --console     ... and start the web console (API playground, harness runs, agent tasks)
-#   ./run.sh --urls        print URLs and service status of a running stack, start nothing
+#   ./run.sh --urls        print URLs, sign-in, database passwords and settings of a running stack, start nothing
 #   ./run.sh --down        stop the stack (data in DATA_DIR is kept)
 #   ./run.sh --help        this text; ./help.sh for the full guide
 #
@@ -60,6 +60,27 @@ CONSOLE_URL="http://127.0.0.1:$CONSOLE_PORT"
 LLM_MODEL=$(env_value LLM_MODEL qwen3:8b)
 DATA_DIR=$(env_value DATA_DIR /var/tmp/air-harness)
 API="http://$HOST:$GATEWAY_PORT"
+POSTGRES_DB=$(env_value POSTGRES_DB air_harness)
+ADMIN_USER=$(env_value ADMIN_USER admin)
+ADMIN_PASSWORD=$(env_value ADMIN_PASSWORD admin-dev)
+AUTH_REQUIRED=$(env_value AUTH_REQUIRED false)
+# CHAT_LLM_URL set to nothing means "no model" (compose keeps an empty value), so empty is not the default here
+if [ -n "${CHAT_LLM_URL+set}" ]; then MODEL_URL=$CHAT_LLM_URL
+elif grep -qE '^[[:space:]]*CHAT_LLM_URL=' .env 2>/dev/null; then MODEL_URL=$(env_value CHAT_LLM_URL "")
+else MODEL_URL=http://ollama:11434/v1; fi
+
+json_string() {   # a value as a JSON string: backslash, quote and control characters escaped
+  local v=$1; v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/\\n}; v=${v//$'\t'/\\t}; v=${v//$'\r'/\\r}
+  printf '"%s"' "$v"
+}
+shell_quoted() {  # a value as one shell word, safe to paste
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+setting() {   # setting NAME DEFAULT [NOTE] → one line: the variable, its value in effect, where it comes from
+  local v; v=$(env_value "$1" "$2")
+  printf '  %-26s %-34s %s%s%s\n' "$1" "$v" "$DIM" "$( [ "$v" = "$2" ] && printf default || printf 'set by you' )${3:+ · $3}" "$N"
+}
 
 running() { docker compose --profile observability --profile local-llm ps --status running --services 2>/dev/null | grep -qx "$1"; }
 
@@ -99,9 +120,60 @@ print_urls() {
     printf '  %-26s %s\n' "Console (web UI)" "${DIM}not running (./run.sh --console or make console)${N}"
   fi
 
+  printf '\n%sSign in%s %s(the first administrator, as configured)%s\n' "$B" "$N" "$DIM" "$N"
+  printf '  %-26s %s%s%s  user %s%s%s  password %s%s%s\n' "Web portal, Sign in" "$C" "http://$HOST:$WEB_PORT" "$N" \
+    "$B" "$ADMIN_USER" "$N" "$B" "$ADMIN_PASSWORD" "$N"
+  printf '  %-26s %s\n' "" "${DIM}used once, when the first user is created: a password changed since then, or users that existed${N}"
+  printf '  %-26s %s\n' "" "${DIM}before ADMIN_PASSWORD was set, are not shown here${N}"
+  printf '  %-26s %s\n' "  the same over the API" \
+    "curl -X POST $API/api/auth/login -H 'content-type: application/json' -d $(shell_quoted "{\"username\":$(json_string "$ADMIN_USER"),\"password\":$(json_string "$ADMIN_PASSWORD")}")"
+  printf '  %-26s %s\n' "  then" "send the returned token as  Authorization: Bearer <token>"
+  if [ "$AUTH_REQUIRED" = true ]; then
+    printf '  %-26s %s\n' "Sign-in is required" "every /api call needs a token (AUTH_REQUIRED=true)"
+  else
+    printf '  %-26s %s\n' "Sign-in is optional" "the API also answers without a token (AUTH_REQUIRED=false)"
+  fi
+  printf '  %-26s %s\n' "More users" "an administrator adds them in the portal (Users) or with POST $API/api/users"
+  printf '  %-26s %s\n' "Prometheus, local LLM" "no sign-in"
+  [ "$ADMIN_PASSWORD" = admin-dev ] && warn "the administrator password is the development default: set ADMIN_PASSWORD in .env before anyone else can reach this machine"
+
+  printf '\n%sDatabases%s %s(no host port: reach them through docker compose)%s\n' "$B" "$N" "$DIM" "$N"
+  printf '  %-26s %s\n' "PostgreSQL (superuser)" "user postgres  password $(env_value POSTGRES_PASSWORD postgres-dev)  database $POSTGRES_DB"
+  printf '  %-26s %s\n' "" "docker compose exec postgres psql -U postgres -d $POSTGRES_DB"
+  local svc
+  for svc in content search notify planner agent accounts; do
+    printf '  %-26s %s\n' "  ${svc}_svc" "schema $svc  password $(env_value "$(printf '%s' "$svc" | tr a-z A-Z)_DB_PASSWORD" "$svc-dev")"
+  done
+  printf '  %-26s %s\n' "Neo4j (graph)" "user neo4j  password $(env_value GRAPH_DB_PASSWORD graph-dev)"
+  printf '  %-26s %s\n' "" "docker compose exec neo4j cypher-shell -u neo4j -p $(env_value GRAPH_DB_PASSWORD graph-dev)"
+
+  printf '\n%sSettings in effect%s %s(change them in .env; all of them: .env.example)%s\n' "$B" "$N" "$DIM" "$N"
+  setting PUBLIC_HOST localhost "host name in the links above"
+  setting GATEWAY_PORT 8080 "public API"
+  setting WEB_PORT 8081 "web portal"
+  setting PROMETHEUS_PORT 9090
+  setting OLLAMA_PORT 11434 "local LLM"
+  setting CONSOLE_PORT 8090
+  setting AUTH_REQUIRED false "true: every /api call needs a sign-in"
+  setting ADMIN_USER admin "first administrator"
+  setting TOKEN_TTL_HOURS 8 "how long a sign-in lasts"
+  if [ -n "$MODEL_URL" ]; then setting CHAT_LLM_URL http://ollama:11434/v1 "model for chat, planner and agents"
+  else printf '  %-26s %-34s %s%s%s\n' CHAT_LLM_URL "(empty)" "$DIM" "set by you · no model: chat lists sources, the planner uses its rules" "$N"; fi
+  setting CHAT_MODEL qwen3:8b "its model name"
+  setting DATA_DIR /var/tmp/air-harness "where data is kept"
+  if running agent && command -v curl >/dev/null && [ -n "$MODEL_URL" ]; then
+    local state; state=$(curl -sS -m 3 -w '\n%{http_code}' "$API/api/agents/model" 2>/dev/null)
+    case "$state" in
+      *'"reachable":true'*) printf '  %-26s %s\n' "Model" "${G}answering${N} at $MODEL_URL" ;;
+      *$'\n'401) printf '  %-26s %s\n' "Model" "its state needs a sign-in (AUTH_REQUIRED=true): see the portal, or GET $API/api/agents/model with a token" ;;
+      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (./run.sh --llm starts one)" ;;
+      *) printf '  %-26s %s\n' "Model" "${Y}state unknown${N}: the API did not answer" ;;
+    esac
+  fi
+
   printf '\n%sInternal only%s %s(no host port by design — reach them through the stack)%s\n' "$B" "$N" "$DIM" "$N"
-  printf '  %-26s %s\n' "content, search" "http://content:8000, http://search:8000 — signed calls only (TRUSTED_CALLERS)"
-  printf '  %-26s %s\n' "PostgreSQL" "docker compose exec postgres psql -U postgres -d air_harness"
+  printf '  %-26s %s\n' "Services" "content, search, notify, graph, chat, planner, agent, mcp, accounts: http://<name>:8000"
+  printf '  %-26s %s\n' "" "signed calls only (TRUSTED_CALLERS)"
   printf '  %-26s %s\n' "Kafka" "docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list"
   printf '  %-26s %s\n' "Logs" "make logs s=content"
 
@@ -224,7 +296,7 @@ preflight
 
 title "Building and starting the stack (first run downloads images: a few minutes)"
 start=$(date +%s)
-if [ $OBS = 1 ]; then run make -s up-observability; else run make -s up; fi \
+if [ $OBS = 1 ]; then run make -s up-observability URLS=0; else run make -s up URLS=0; fi \
   || die "the stack did not become healthy" "see: docker compose ps -a; make logs s=<service>"
 ok "all services healthy in $(( $(date +%s) - start ))s"
 docker compose --profile observability ps --format 'table {{.Service}}\t{{.Status}}' | sed 's/^/    /'

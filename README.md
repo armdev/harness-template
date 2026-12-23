@@ -44,7 +44,7 @@ Accessible URLs
 | `./run.sh --check` | … then prove the harness: selftest, fast loop, unit + contract suite |
 | `./run.sh --full` | … `--check` plus the pipeline stage (search eval, alert rules) — what CI runs |
 | `./run.sh --llm` | also start a local LLM (Ollama) for the review agent |
-| `./run.sh --urls` | status and URLs of the running stack |
+| `./run.sh --urls` · `make urls` | status, URLs, sign-in, database passwords and settings of the running stack (`make up` prints it too) |
 | `./run.sh --down` | stop (data is kept in `DATA_DIR`; `make purge` deletes it) |
 
 Requirements: Docker Engine 26+ with Compose v2.24+, GNU make, bash, curl. The host-plane stages
