@@ -7,7 +7,7 @@ export HARNESS_GID := $(shell id -g)
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help up up-observability urls down ps logs build test contract seed eval llm clean purge adoption-test
+.PHONY: help start check full up-llm up-console console-stop status pull export guide up up-observability urls down ps logs build test contract seed eval llm clean purge adoption-test
 
 help:                    ## list targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-22s %s\n", $$1, $$2}'
@@ -15,6 +15,36 @@ help:                    ## list targets
 build:                   ## build all images (application, tools, harness)
 	$(COMPOSE) --profile tools build
 	$(COMPOSE) -f docker-compose.yml -f compose.harness.yml --profile harness build harness
+
+start:                   ## everything in one go: preflight, build + start (+ Prometheus), smoke test, URLs and sign-in
+	@./run.sh
+
+check:                   ## start + prove the harness works (seeded defects, fast loop, unit + contract)
+	@./run.sh --check
+
+full:                    ## check + the pipeline stage (search eval, alert rules): what CI runs
+	@./run.sh --full
+
+up-llm:                  ## start + a local model (Ollama, pulls LLM_MODEL) for chat, planner, agents and the review
+	@./run.sh --llm
+
+up-console:              ## start + the web console in the background (make console-stop ends it)
+	@./run.sh --console
+
+console-stop:            ## stop a console started by make up-console
+	@./run.sh --console-stop
+
+status: urls             ## the same as make urls
+
+pull:                    ## (re)pull the chat model into Ollama and wait until it is loaded: make pull m=qwen3:8b
+	@./app.sh pull $(m)
+
+export:                  ## copy the application, without the harness, into a directory: make export dir=/path
+	@[ -n "$(dir)" ] || { echo "usage: make export dir=/path/to/new/project"; exit 1; }
+	@./app.sh export "$(dir)"
+
+guide:                   ## the guide: make guide, or one topic: make guide t=harness (run, urls, agent, config, troubleshoot)
+	@./help.sh $(t)
 
 up:                      ## start the stack, wait until every service is healthy, print the URLs and sign-in
 	$(COMPOSE) up -d --build --wait
@@ -52,6 +82,7 @@ eval:                    ## search quality against eval/baseline.json; report in
 llm:                     ## start the local LLM and pull the review model
 	$(COMPOSE) --profile local-llm up -d ollama
 	tools/ollama-pull.sh http://127.0.0.1:$(or $(OLLAMA_PORT),11434) $(strip $(LLM_MODEL)) container
+	@[ "$(URLS)" = 0 ] || ./run.sh --urls
 
 clean:                   ## stop the stack and drop compose volumes (service keys); DATA_DIR is kept
 	$(COMPOSE) --profile observability --profile local-llm --profile tools down -v --remove-orphans

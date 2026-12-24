@@ -23,6 +23,24 @@
 ./run.sh --down     # остановить (данные в DATA_DIR сохраняются; `make purge` удаляет их)
 ```
 
+**Всё доступно и как цель make** (`make help` показывает все):
+
+| Скрипт | make |
+|---|---|
+| `./run.sh` | `make start` |
+| `./run.sh --check` · `--full` | `make check` · `make full` |
+| `./run.sh --llm` | `make up-llm` (или `make llm` при запущенном стенде) |
+| `./run.sh --console` | `make up-console` (в фоне; `make console-stop`) · `make console` (на переднем плане) |
+| `./run.sh --urls` | `make urls` (= `make status`) |
+| `./run.sh --down` | `make down` |
+| `./app.sh seed bank` · `test` · `logs search` | `make seed d=bank` · `make contract` · `make logs s=search` |
+| `./app.sh pull` · `export <dir>` | `make pull m=<модель>` · `make export dir=<каталог>` |
+| `./help.sh [тема]` | `make guide t=<тема>` |
+
+`make up`, `make up-observability`, `make llm` и `make console` печатают список адресов, вход администратора,
+пароли баз и действующие настройки (консоль — перед запуском); `URLS=0` отключает его.
+У консоли harness нет входа, она слушает только эту машину.
+
 После `./run.sh` доступны:
 
 | Адрес | Что это |

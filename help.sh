@@ -48,7 +48,7 @@ overview() {
 
 topic_run() {
   h "./run.sh — run the whole product"
-  sed -n '3,12p' run.sh | sed 's/^# \{0,1\}/  /'
+  sed -n '3,14p' run.sh | sed 's/^# \{0,1\}/  /'
   h "What it does"
   p "preflight (docker, compose, make, free ports) → build + start the stack and wait until healthy →"
   p "smoke test through the public API (create, read, search) → optional harness checks → URLs → next steps."

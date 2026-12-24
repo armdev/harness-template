@@ -54,6 +54,7 @@ harness-test:            | $(OUT_DIR) ## unit tests and lint of the harness itse
 	  'ruff check --output-format=concise harness && pytest -q -p no:cacheprovider harness/tests'
 
 console:                 harness-doctor ## web console: API playground, harness runs, agent tasks → http://127.0.0.1:8090
+	@[ ! -x ./run.sh ] || [ "$(URLS)" = 0 ] || CONSOLE_STARTING=1 ./run.sh --urls
 	python3 harness/console/server.py
 
 harness-build:           ## (re)build the runner image

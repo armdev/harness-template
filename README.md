@@ -47,6 +47,24 @@ Accessible URLs
 | `./run.sh --urls` · `make urls` | status, URLs, sign-in, database passwords and settings of the running stack (`make up` prints it too) |
 | `./run.sh --down` | stop (data is kept in `DATA_DIR`; `make purge` deletes it) |
 
+**Everything is also a make target** (`make help` lists them all):
+
+| Script | make |
+|---|---|
+| `./run.sh` | `make start` |
+| `./run.sh --check` · `--full` | `make check` · `make full` |
+| `./run.sh --llm` | `make up-llm` (or `make llm` with the stack up) |
+| `./run.sh --console` | `make up-console` (background; `make console-stop`) · `make console` (foreground) |
+| `./run.sh --urls` | `make urls` (= `make status`) |
+| `./run.sh --down` | `make down` |
+| `./app.sh seed bank` · `test` · `logs search` | `make seed d=bank` · `make contract` · `make logs s=search` |
+| `./app.sh pull` · `export <dir>` | `make pull m=<model>` · `make export dir=<dir>` |
+| `./help.sh [topic]` | `make guide t=<topic>` |
+
+`make up`, `make up-observability`, `make llm` and `make console` end with (or, for the console, start with) the
+listing of URLs, the administrator sign-in, database passwords and settings in effect; add `URLS=0` to skip it.
+The harness console has no sign-in and listens on this machine only.
+
 Requirements: Docker Engine 26+ with Compose v2.24+, GNU make, bash, curl. The host-plane stages
 (`--check`, `--full`) also need `python3` with PyYAML (`pip install pyyaml`). Configuration: every setting has
 a default; `cp .env.example .env` to change one (`./help.sh config`).
