@@ -10,7 +10,7 @@
 #   ./run.sh --down        stop the stack (data in DATA_DIR is kept)
 #   ./run.sh --help        this text; ./help.sh for the full guide
 #
-# Each of these is also a make target (make help): start, check, full, up-llm, up-console, urls, down.
+# Each of these is also a make target (make help): up (= --llm --console), check, full, up-llm, up-console, urls, down.
 #
 # Options combine: ./run.sh --llm --full. Add --no-observability to skip Prometheus.
 set -uo pipefail
@@ -110,12 +110,12 @@ print_urls() {
     printf '  %-26s %s%s%s\n' "  scrape targets" "$C" "http://$HOST:$PROMETHEUS_PORT/targets" "$N"
     printf '  %-26s %s%s%s\n' "  alert rules" "$C" "http://$HOST:$PROMETHEUS_PORT/alerts" "$N"
   else
-    printf '  %-26s %s\n' "Prometheus" "${DIM}not running (make up-observability, or make start)${N}"
+    printf '  %-26s %s\n' "Prometheus" "${DIM}not running (make up starts it)${N}"
   fi
   if running ollama; then
     printf '  %-26s %s%s%s\n' "Local LLM (OpenAI API)" "$C" "http://$HOST:$OLLAMA_PORT/v1" "$N"
   else
-    printf '  %-26s %s\n' "Local LLM" "${DIM}not running (make up-llm)${N}"
+    printf '  %-26s %s\n' "Local LLM" "${DIM}not running (make up starts it)${N}"
   fi
 
   if [ -n "${CONSOLE_STARTING:-}" ] || curl -fsS -o /dev/null "$CONSOLE_URL/api/files" 2>/dev/null; then
@@ -126,7 +126,7 @@ print_urls() {
          warn "the console listens on $CONSOLE_HOST (CONSOLE_HOST), has no sign-in and can run make targets: anyone who can reach this machine can use it" ;;
     esac
   else
-    printf '  %-26s %s\n' "Harness console (web UI)" "${DIM}not running: make console (foreground) or make up-console (background)${N}"
+    printf '  %-26s %s\n' "Harness console (web UI)" "${DIM}not running: make up starts it in the background, make console in the foreground${N}"
   fi
 
   printf '\n%sSign in%s %s(the first administrator, as configured)%s\n' "$B" "$N" "$DIM" "$N"
@@ -176,7 +176,7 @@ print_urls() {
     case "$state" in
       *'"reachable":true'*) printf '  %-26s %s\n' "Model" "${G}answering${N} at $MODEL_URL" ;;
       *$'\n'401) printf '  %-26s %s\n' "Model" "its state needs a sign-in (AUTH_REQUIRED=true): see the portal, or GET $API/api/agents/model with a token" ;;
-      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (make up-llm starts one)" ;;
+      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (make up starts one)" ;;
       *) printf '  %-26s %s\n' "Model" "${Y}state unknown${N}: the API did not answer" ;;
     esac
   fi
@@ -309,7 +309,7 @@ preflight
 
 title "Building and starting the stack (first run downloads images: a few minutes)"
 start=$(date +%s)
-if [ $OBS = 1 ]; then run make -s up-observability URLS=0; else run make -s up URLS=0; fi \
+if [ $OBS = 1 ]; then run make -s up-observability URLS=0; else run make -s up-core URLS=0; fi \
   || die "the stack did not become healthy" "see: docker compose ps -a; make logs s=<service>"
 ok "all services healthy in $(( $(date +%s) - start ))s"
 docker compose --profile observability ps --format 'table {{.Service}}\t{{.Status}}' | sed 's/^/    /'
@@ -327,14 +327,14 @@ if [ $LLM = 1 ]; then
     docker compose exec -T agent python -c "import urllib.request; urllib.request.urlopen('http://host.docker.internal:$OLLAMA_PORT/api/tags', timeout=3)" >/dev/null 2>&1 \
       || warn "the containers cannot reach your Ollama (it listens on 127.0.0.1 only, the Linux default): sudo systemctl edit ollama → Environment=OLLAMA_HOST=0.0.0.0, then restart it"
   else
-    run make -s llm LLM_MODEL="$LLM_MODEL" && ok "model ready on http://$HOST:$OLLAMA_PORT/v1; this run reviews with it (LLM_BASE_URL=$LLM_BASE_URL)" \
+    run make -s llm LLM_MODEL="$LLM_MODEL" URLS=0 && ok "model ready on http://$HOST:$OLLAMA_PORT/v1; this run reviews with it (LLM_BASE_URL=$LLM_BASE_URL)" \
       || warn "could not start or pull the model — the review agent will report BLIND (advisory, not blocking)"
   fi
   grep -qE '^LLM_BASE_URL=[^ #]' .env 2>/dev/null || warn "to keep the review agent on in later runs: echo 'LLM_BASE_URL=$LLM_BASE_URL' >> .env"
 fi
 
 if [ $CHECK = 1 ]; then harness_checks || status=1; fi
-if [ $CONSOLE = 1 ]; then title "Web console"; start_console || status=1; fi
+if [ $CONSOLE = 1 ]; then title "Harness console"; start_console || warn "continuing without the console (make console starts it later)"; fi
 
 print_urls
 print_next

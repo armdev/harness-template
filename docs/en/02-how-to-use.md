@@ -26,19 +26,21 @@ Every setting has a default. To change one: `cp .env.example .env` and edit (`./
 
 | Script | make |
 |---|---|
-| `./run.sh` | `make start` |
+| `./run.sh --llm --console` | **`make up`**: everything (services, Prometheus, local model, console) |
+| services only (quickest; enough for the tests) | `make up-core` |
 | `./run.sh --check` · `--full` | `make check` · `make full` |
-| `./run.sh --llm` | `make up-llm` (or `make llm` with the stack up) |
-| `./run.sh --console` | `make up-console` (background; `make console-stop`) · `make console` (foreground) |
+| `./run.sh --llm` | `make up-llm` (no console; or `make llm` with the stack up) |
+| `./run.sh --console` | `make up-console` (no model) · `make console` (foreground) · `make console-stop` |
 | `./run.sh --urls` | `make urls` (= `make status`) |
 | `./run.sh --down` | `make down` |
 | `./app.sh seed bank` · `test` · `logs search` | `make seed d=bank` · `make contract` · `make logs s=search` |
 | `./app.sh pull` · `export <dir>` | `make pull m=<model>` · `make export dir=<dir>` |
 | `./help.sh [topic]` | `make guide t=<topic>` |
 
-`make up`, `make up-observability`, `make llm` and `make console` end with (or, for the console, start with) the
+`make up`, `make up-core`, `make up-observability`, `make llm` and `make console` end with (or, for the console, start with) the
 listing of URLs, the administrator sign-in, database passwords and settings in effect; add `URLS=0` to skip it.
-The harness console has no sign-in and by default listens on this machine only (`CONSOLE_HOST`).
+`make up` downloads the model the first time (several GB) and reuses an Ollama already running on this machine;
+if the download fails the rest still starts. The harness console has no sign-in and by default listens on this machine only (`CONSOLE_HOST`).
 
 After `./run.sh` you get:
 

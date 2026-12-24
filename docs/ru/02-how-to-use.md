@@ -27,19 +27,21 @@
 
 | Скрипт | make |
 |---|---|
-| `./run.sh` | `make start` |
+| `./run.sh --llm --console` | **`make up`**: всё (сервисы, Prometheus, локальная модель, консоль) |
+| только сервисы (быстрее всего; достаточно для тестов) | `make up-core` |
 | `./run.sh --check` · `--full` | `make check` · `make full` |
-| `./run.sh --llm` | `make up-llm` (или `make llm` при запущенном стенде) |
-| `./run.sh --console` | `make up-console` (в фоне; `make console-stop`) · `make console` (на переднем плане) |
+| `./run.sh --llm` | `make up-llm` (без консоли; или `make llm` при запущенном стенде) |
+| `./run.sh --console` | `make up-console` (без модели) · `make console` (на переднем плане) · `make console-stop` |
 | `./run.sh --urls` | `make urls` (= `make status`) |
 | `./run.sh --down` | `make down` |
 | `./app.sh seed bank` · `test` · `logs search` | `make seed d=bank` · `make contract` · `make logs s=search` |
 | `./app.sh pull` · `export <dir>` | `make pull m=<модель>` · `make export dir=<каталог>` |
 | `./help.sh [тема]` | `make guide t=<тема>` |
 
-`make up`, `make up-observability`, `make llm` и `make console` печатают список адресов, вход администратора,
+`make up`, `make up-core`, `make up-observability`, `make llm` и `make console` печатают список адресов, вход администратора,
 пароли баз и действующие настройки (консоль — перед запуском); `URLS=0` отключает его.
-У консоли harness нет входа, по умолчанию она слушает только эту машину (`CONSOLE_HOST`).
+`make up` при первом запуске скачивает модель (несколько ГБ) и использует Ollama, уже запущенную на этой машине;
+если скачать не удалось, остальное всё равно запускается. У консоли harness нет входа, по умолчанию она слушает только эту машину (`CONSOLE_HOST`).
 
 После `./run.sh` доступны:
 
