@@ -59,7 +59,8 @@ WEB_PORT=$(env_value WEB_PORT 8081)
 PROMETHEUS_PORT=$(env_value PROMETHEUS_PORT 9090)
 OLLAMA_PORT=$(env_value OLLAMA_PORT 11434)
 CONSOLE_PORT=$(env_value CONSOLE_PORT 8090)
-CONSOLE_URL="http://127.0.0.1:$CONSOLE_PORT"
+CONSOLE_HOST=${CONSOLE_HOST:-127.0.0.1}      # the console server reads it from the environment only
+case "$CONSOLE_HOST" in 0.0.0.0|::|"") CONSOLE_URL="http://127.0.0.1:$CONSOLE_PORT" ;; *) CONSOLE_URL="http://$CONSOLE_HOST:$CONSOLE_PORT" ;; esac
 LLM_MODEL=$(env_value LLM_MODEL qwen3:8b)
 DATA_DIR=$(env_value DATA_DIR /var/tmp/air-harness)
 API="http://$HOST:$GATEWAY_PORT"
@@ -119,7 +120,11 @@ print_urls() {
 
   if [ -n "${CONSOLE_STARTING:-}" ] || curl -fsS -o /dev/null "$CONSOLE_URL/api/files" 2>/dev/null; then
     printf '  %-26s %s%s%s\n' "Harness console (web UI)" "$C" "$CONSOLE_URL" "$N  API playground · harness runs · agent tasks"
-    printf '  %-26s %s\n' "" "${DIM}no sign-in; this machine only (CONSOLE_HOST=127.0.0.1)${CONSOLE_STARTING:+; it starts below, Ctrl-C stops it}${N}"
+    case "$CONSOLE_HOST" in
+      127.*|localhost|::1) printf '  %-26s %s\n' "" "${DIM}no sign-in; this machine only (CONSOLE_HOST=$CONSOLE_HOST)${CONSOLE_STARTING:+; it starts below, Ctrl-C stops it}${N}" ;;
+      *) printf '  %-26s %s\n' "" "${DIM}no sign-in${CONSOLE_STARTING:+; it starts below, Ctrl-C stops it}${N}"
+         warn "the console listens on $CONSOLE_HOST (CONSOLE_HOST), has no sign-in and can run make targets: anyone who can reach this machine can use it" ;;
+    esac
   else
     printf '  %-26s %s\n' "Harness console (web UI)" "${DIM}not running: make console (foreground) or make up-console (background)${N}"
   fi

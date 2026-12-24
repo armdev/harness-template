@@ -5,6 +5,8 @@ LLM_MODEL ?= qwen3:8b
 export HARNESS_UID := $(shell id -u)
 export HARNESS_GID := $(shell id -g)
 COMPOSE := docker compose
+# what `make console` prints before it starts (harness.mk runs it only when a project sets it)
+CONSOLE_LISTING := CONSOLE_STARTING=1 ./run.sh --urls
 
 .DEFAULT_GOAL := help
 .PHONY: help start check full up-llm up-console console-stop status pull export guide up up-observability urls down ps logs build test contract seed eval llm clean purge adoption-test

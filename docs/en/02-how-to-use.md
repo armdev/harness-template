@@ -38,7 +38,7 @@ Every setting has a default. To change one: `cp .env.example .env` and edit (`./
 
 `make up`, `make up-observability`, `make llm` and `make console` end with (or, for the console, start with) the
 listing of URLs, the administrator sign-in, database passwords and settings in effect; add `URLS=0` to skip it.
-The harness console has no sign-in and listens on this machine only.
+The harness console has no sign-in and by default listens on this machine only (`CONSOLE_HOST`).
 
 After `./run.sh` you get:
 

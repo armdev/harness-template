@@ -63,7 +63,7 @@ Accessible URLs
 
 `make up`, `make up-observability`, `make llm` and `make console` end with (or, for the console, start with) the
 listing of URLs, the administrator sign-in, database passwords and settings in effect; add `URLS=0` to skip it.
-The harness console has no sign-in and listens on this machine only.
+The harness console has no sign-in and by default listens on this machine only (`CONSOLE_HOST`).
 
 Requirements: Docker Engine 26+ with Compose v2.24+, GNU make, bash, curl. The host-plane stages
 (`--check`, `--full`) also need `python3` with PyYAML (`pip install pyyaml`). Configuration: every setting has
