@@ -10,6 +10,8 @@
 #   ./run.sh --down        stop the stack (data in DATA_DIR is kept)
 #   ./run.sh --help        this text; ./help.sh for the full guide
 #
+# Each of these is also a make target (make help): up (= --llm --console), check, full, up-llm, up-console, urls, down.
+#
 # Options combine: ./run.sh --llm --full. Add --no-observability to skip Prometheus.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -37,7 +39,8 @@ for arg in "$@"; do
     --no-observability) OBS=0 ;;
     --urls|--status) MODE=urls ;;
     --down|--stop) MODE=down ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --console-stop) MODE=console-stop ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $arg" "see ./run.sh --help" ;;
   esac
 done
@@ -56,7 +59,8 @@ WEB_PORT=$(env_value WEB_PORT 8081)
 PROMETHEUS_PORT=$(env_value PROMETHEUS_PORT 9090)
 OLLAMA_PORT=$(env_value OLLAMA_PORT 11434)
 CONSOLE_PORT=$(env_value CONSOLE_PORT 8090)
-CONSOLE_URL="http://127.0.0.1:$CONSOLE_PORT"
+CONSOLE_HOST=${CONSOLE_HOST:-127.0.0.1}      # the console server reads it from the environment only
+case "$CONSOLE_HOST" in 0.0.0.0|::|"") CONSOLE_URL="http://127.0.0.1:$CONSOLE_PORT" ;; *) CONSOLE_URL="http://$CONSOLE_HOST:$CONSOLE_PORT" ;; esac
 LLM_MODEL=$(env_value LLM_MODEL qwen3:8b)
 DATA_DIR=$(env_value DATA_DIR /var/tmp/air-harness)
 API="http://$HOST:$GATEWAY_PORT"
@@ -99,25 +103,30 @@ print_urls() {
     printf '  %-26s %s\n' "  read a post" "GET  $API/api/posts/{id}"
     printf '  %-26s %s\n' "  search" "GET  $API/api/search?q=hello"
   else
-    warn "gateway is not running — start the stack with ./run.sh"
+    warn "gateway is not running — start the stack with make up"
   fi
   if running prometheus; then
     printf '  %-26s %s%s%s\n' "Prometheus" "$C" "http://$HOST:$PROMETHEUS_PORT" "$N"
     printf '  %-26s %s%s%s\n' "  scrape targets" "$C" "http://$HOST:$PROMETHEUS_PORT/targets" "$N"
     printf '  %-26s %s%s%s\n' "  alert rules" "$C" "http://$HOST:$PROMETHEUS_PORT/alerts" "$N"
   else
-    printf '  %-26s %s\n' "Prometheus" "${DIM}not running (./run.sh starts it unless --no-observability)${N}"
+    printf '  %-26s %s\n' "Prometheus" "${DIM}not running (make up starts it)${N}"
   fi
   if running ollama; then
     printf '  %-26s %s%s%s\n' "Local LLM (OpenAI API)" "$C" "http://$HOST:$OLLAMA_PORT/v1" "$N"
   else
-    printf '  %-26s %s\n' "Local LLM" "${DIM}not running (./run.sh --llm)${N}"
+    printf '  %-26s %s\n' "Local LLM" "${DIM}not running (make up starts it)${N}"
   fi
 
-  if curl -fsS -o /dev/null "$CONSOLE_URL/api/files" 2>/dev/null; then
-    printf '  %-26s %s%s%s\n' "Console (web UI)" "$C" "$CONSOLE_URL" "$N  API playground · harness runs · agent tasks"
+  if [ -n "${CONSOLE_STARTING:-}" ] || curl -fsS -o /dev/null "$CONSOLE_URL/api/files" 2>/dev/null; then
+    printf '  %-26s %s%s%s\n' "Harness console (web UI)" "$C" "$CONSOLE_URL" "$N  API playground · harness runs · agent tasks"
+    case "$CONSOLE_HOST" in
+      127.*|localhost|::1) printf '  %-26s %s\n' "" "${DIM}no sign-in; this machine only (CONSOLE_HOST=$CONSOLE_HOST)${CONSOLE_STARTING:+; it starts below, Ctrl-C stops it}${N}" ;;
+      *) printf '  %-26s %s\n' "" "${DIM}no sign-in${CONSOLE_STARTING:+; it starts below, Ctrl-C stops it}${N}"
+         warn "the console listens on $CONSOLE_HOST (CONSOLE_HOST), has no sign-in and can run make targets: anyone who can reach this machine can use it" ;;
+    esac
   else
-    printf '  %-26s %s\n' "Console (web UI)" "${DIM}not running (./run.sh --console or make console)${N}"
+    printf '  %-26s %s\n' "Harness console (web UI)" "${DIM}not running: make up starts it in the background, make console in the foreground${N}"
   fi
 
   printf '\n%sSign in%s %s(the first administrator, as configured)%s\n' "$B" "$N" "$DIM" "$N"
@@ -135,6 +144,7 @@ print_urls() {
   fi
   printf '  %-26s %s\n' "More users" "an administrator adds them in the portal (Users) or with POST $API/api/users"
   printf '  %-26s %s\n' "Prometheus, local LLM" "no sign-in"
+  printf '  %-26s %s\n' "Harness console" "no sign-in"
   [ "$ADMIN_PASSWORD" = admin-dev ] && warn "the administrator password is the development default: set ADMIN_PASSWORD in .env before anyone else can reach this machine"
 
   printf '\n%sDatabases%s %s(no host port: reach them through docker compose)%s\n' "$B" "$N" "$DIM" "$N"
@@ -166,7 +176,7 @@ print_urls() {
     case "$state" in
       *'"reachable":true'*) printf '  %-26s %s\n' "Model" "${G}answering${N} at $MODEL_URL" ;;
       *$'\n'401) printf '  %-26s %s\n' "Model" "its state needs a sign-in (AUTH_REQUIRED=true): see the portal, or GET $API/api/agents/model with a token" ;;
-      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (./run.sh --llm starts one)" ;;
+      *'"reachable":false'*) printf '  %-26s %s\n' "Model" "${Y}not reachable${N} at $MODEL_URL: chat lists sources, the planner uses its rules (make up starts one)" ;;
       *) printf '  %-26s %s\n' "Model" "${Y}state unknown${N}: the API did not answer" ;;
     esac
   fi
@@ -185,12 +195,13 @@ print_urls() {
 
 print_next() {
   printf '\n%sNext steps%s\n' "$B" "$N"
-  printf '  1. Open the console:                  %s%s%s  (or the API docs: %s/docs)\n' "$C" "$CONSOLE_URL" "$N" "$API"
-  printf '  2. Learn the loop:                    %s./help.sh%s  (or ./help.sh harness)\n' "$C" "$N"
+  printf '  1. Open the harness console:          %smake console%s → %s  (or the API docs: %s/docs)\n' "$C" "$N" "$CONSOLE_URL" "$API"
+  printf '  2. Learn the loop:                    %smake guide%s  (or make guide t=harness)\n' "$C" "$N"
   printf '  3. Check the repo like an agent will: %smake harness-fast%s → .harness/report.md\n' "$C" "$N"
-  printf '  4. Give a coding agent its first task: %s./help.sh prompts%s, then e.g.\n' "$C" "$N"
+  printf '  4. Give a coding agent its first task: %smake guide t=prompts%s, then e.g.\n' "$C" "$N"
   printf '       %sclaude "$(./help.sh prompt 01)"%s        (or paste the text into any agent)\n' "$C" "$N"
-  printf '  5. Stop everything:                   %s./run.sh --down%s\n' "$C" "$N"
+  printf '  5. Stop everything:                   %smake down%s\n' "$C" "$N"
+  printf '  %sEvery command is a make target: make help%s\n' "$DIM" "$N"
 }
 
 start_console() {
@@ -284,6 +295,8 @@ case "$MODE" in
     run make -s down
     ok "stopped; data kept in $DATA_DIR (make purge deletes it)"
     exit 0 ;;
+  console-stop)
+    stop_console; ok "console stopped"; exit 0 ;;
   urls)
     docker info >/dev/null 2>&1 || die "the Docker daemon is not reachable"
     printf '%sair-harness%s\n' "$B" "$N"
@@ -296,7 +309,7 @@ preflight
 
 title "Building and starting the stack (first run downloads images: a few minutes)"
 start=$(date +%s)
-if [ $OBS = 1 ]; then run make -s up-observability URLS=0; else run make -s up URLS=0; fi \
+if [ $OBS = 1 ]; then run make -s up-observability URLS=0; else run make -s up-core URLS=0; fi \
   || die "the stack did not become healthy" "see: docker compose ps -a; make logs s=<service>"
 ok "all services healthy in $(( $(date +%s) - start ))s"
 docker compose --profile observability ps --format 'table {{.Service}}\t{{.Status}}' | sed 's/^/    /'
@@ -314,14 +327,14 @@ if [ $LLM = 1 ]; then
     docker compose exec -T agent python -c "import urllib.request; urllib.request.urlopen('http://host.docker.internal:$OLLAMA_PORT/api/tags', timeout=3)" >/dev/null 2>&1 \
       || warn "the containers cannot reach your Ollama (it listens on 127.0.0.1 only, the Linux default): sudo systemctl edit ollama → Environment=OLLAMA_HOST=0.0.0.0, then restart it"
   else
-    run make -s llm LLM_MODEL="$LLM_MODEL" && ok "model ready on http://$HOST:$OLLAMA_PORT/v1; this run reviews with it (LLM_BASE_URL=$LLM_BASE_URL)" \
+    run make -s llm LLM_MODEL="$LLM_MODEL" URLS=0 && ok "model ready on http://$HOST:$OLLAMA_PORT/v1; this run reviews with it (LLM_BASE_URL=$LLM_BASE_URL)" \
       || warn "could not start or pull the model — the review agent will report BLIND (advisory, not blocking)"
   fi
   grep -qE '^LLM_BASE_URL=[^ #]' .env 2>/dev/null || warn "to keep the review agent on in later runs: echo 'LLM_BASE_URL=$LLM_BASE_URL' >> .env"
 fi
 
 if [ $CHECK = 1 ]; then harness_checks || status=1; fi
-if [ $CONSOLE = 1 ]; then title "Web console"; start_console || status=1; fi
+if [ $CONSOLE = 1 ]; then title "Harness console"; start_console || warn "continuing without the console (make console starts it later)"; fi
 
 print_urls
 print_next
